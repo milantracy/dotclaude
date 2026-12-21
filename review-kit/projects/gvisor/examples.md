@@ -15,26 +15,32 @@ or the invariant requires, then one clear ask that reuses an existing path.
 > I verified the three earlier fixes on this revision. The remaining finding
 > concerns numeric owners in iptables rules.
 
-## Inline: restore ordering (#17256)
+## Inline: save/restore with lazy loading (#15721)
 
-> `Blocking:` **Arm the reassembly timer after the clocks are set.** With an incomplete
-> IP reassembly, `Job.Restore` reads `NowMonotonic` here. In runsc the stack
-> clock is `kernel.Timekeeper`, whose `GetTime` waits for `SetClocks`.
-> `Kernel.LoadFrom` calls `SetClocks` only after `state.Load` returns, and
-> this hook runs inside `state.Load`, so restore never finishes.
+> `Blocking:` **Preserve `MADV_DONTNEED` on cold anonymous huge pages.**
+> After a lazy `WaitRestore()` succeeds, an application can discard part of
+> a cold huge page that it owns. `MemoryManager.Decommit` keeps the PMA and
+> calls `MemoryFile.Decommit`, which zeroes the range but leaves it in
+> `amfl.unloaded`. On the next fault, the loader reads the pre-discard
+> checkpoint bytes back into a range that the application expects to be
+> zero. Eager restore has drained those reads before `WaitRestore()`
+> returns.
 >
-> Please rebuild the accounting during load and arm the timer in the
-> post-clock phase. The multicast `RouteTable.afterLoad` has the same order.
+> Could the partial-huge-page path fall back to the existing unmap/`DecRef`
+> path while the MemoryFile is loading? That path already handles
+> outstanding page reads.
 
-## Inline: behavior that existing callers see (#17256)
+## Inline: behavior that existing callers see (#16368)
 
-> `Blocking:` **Keep `EOPNOTSUPP` for route metrics the stack can't apply.**
-> `ip route add … advmss 1200` now gets a success reply, but this `continue`
-> drops `RTAX_ADVMSS`: the route dump omits it and TCP still advertises the
-> MSS from the route MTU. Before this PR the request returned `EOPNOTSUPP`,
-> so the route manager could detect that its setting didn't apply.
+> `Blocking:` **Keep `runsc update` working for running containers.**
+> Writing `cpu.max.burst` last also changes updates for ordinary running
+> containers. With `cpu.max` at `100000 100000` and a burst of `50000`, an
+> update to `25000 100000` and a burst of `10000` is valid, but Linux
+> rejects the quota write while the old burst is still `50000`. The old map
+> order could apply the burst first; this order fails every time.
 >
-> Please keep that error for settings the stack can't apply.
+> Could the deferred-restore rollback stay local to that path, or could the
+> shared setter lower the burst before it lowers the quota?
 
 ## Inline: retry after a partial failure (#16368)
 
@@ -57,17 +63,17 @@ or the invariant requires, then one clear ask that reuses an existing path.
 > Please enforce a small protocol limit while reading, and return an error
 > for a longer record.
 
-## Inline: a test that can't see the bug (#17256)
+## Inline: a test that can't see the bug (#16368)
 
-> `Blocking:` **Read the counter before the NDP reply.** As written, both packets have
-> reached TAP when the counter is checked, so the earlier link-time
-> accounting bug would also pass. Moving only the read passes on native
-> Linux 7.0 and on systrap. Also, the helper returns zero for a missing
-> `Udp6OutDatagrams`, so the "unchanged" assertions can pass without reading
-> the counter.
+> `Blocking:` **Let the runtime set the lifecycle quota; don't write
+> `cpu.max` in the test.** This write masks what `sb.Update` does while
+> the restore waits. `cgroupResources` applies the updated application
+> quota (`50000 100000`), and nothing puts the lifecycle quota back before
+> the last child loads the kernel. Without the manual write, restore runs
+> at 0.5 CPU instead of the configured 2 CPUs.
 >
-> Please read the counter right after `send()`, and report a missing row as
-> a read failure.
+> Please have the runtime apply the lifecycle quota while restore is
+> pending, then assert `200000 100000` here.
 
 ## Inline: design (#17766)
 
