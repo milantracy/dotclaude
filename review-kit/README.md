@@ -144,7 +144,11 @@ and the commands to build and run the benchmarks.
 ### `projects/gvisor/`
 
 These files are the overlay for gVisor. See `projects/gvisor/review.md` for the
-documents it reads and how it maps the gVisor review rules to lenses.
+documents it reads, how it maps the gVisor review rules to lenses, and the bar
+for a finding. `projects/gvisor/probes.md` lists the gVisor mechanisms that
+reviewers trace; each reviewer reads only the probes for its lens.
+`projects/gvisor/examples.md` has example review comments; only the
+pr-review coordinator reads it, when it drafts comments.
 
 ## Overlay detection
 

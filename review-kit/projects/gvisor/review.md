@@ -3,6 +3,12 @@
 Used by the code-reviewer agent and by the coordinator in the self-review and
 pr-review skills.
 
+The kit's process (who reviews, gates, rounds) applies, with the changes
+below. This file adds two things that the in-tree guidance doesn't have: a
+bar for what counts as a finding ("Finding standard") and the gVisor
+mechanisms to trace (`probes.md`). Spend your effort there, not on
+coverage lists.
+
 ## Read the in-tree guidance for your lens (source of truth)
 
 Upstream maintains these files. Read them from the checkout under review; don't
@@ -12,12 +18,14 @@ field names more than one lens (a merged reviewer, or a pr-review lens
 that "also covers" another), read the rows of each. If Grep doesn't find a heading,
 list the file's headings, read the closest one, and say so under CHECKED.
 Read another section only when a finding depends on it, and cite it.
+Read this file (`review.md`) in full: the table limits only the in-tree
+files and `probes.md`.
 
 | Lens | Sections |
 |---|---|
-| every lens | `REVIEW.md` §1 "Core Principles". |
-| correctness | `REVIEW.md` Review 2. `AGENTS.md` "Modifying gVisor kernel behavior" and "Compatibility in practice" (the `COMPATIBILITY:*` codes). When the change touches save/restore: `AGENTS.md` "Filesystem checkpoint versioning" and the checkpoint rule in `.gemini/styleguide.md` "Priorities". When it modifies kernel behavior: `.agents/skills/gvisor-kernel-development/SKILL.md`. |
-| tests | `REVIEW.md` Review 2 (the test parts). `.gemini/styleguide.md` "Testing". |
+| every lens | `REVIEW.md` §1 "Core Principles". In this file: "Finding standard". In `probes.md`: the intro and the probes for your lens. |
+| correctness | `REVIEW.md` Review 2 (not "Test proportionality", unless it also covers tests). `AGENTS.md` "Modifying gVisor kernel behavior" and "Compatibility in practice" (the `COMPATIBILITY:*` codes). When the change touches save/restore: `AGENTS.md` "Filesystem checkpoint versioning" and the checkpoint rule in `.gemini/styleguide.md` "Priorities". When it modifies kernel behavior: `.agents/skills/gvisor-kernel-development/SKILL.md`. |
+| tests | `REVIEW.md` Review 2 "Test proportionality". `.gemini/styleguide.md` "Testing". In this file: "Tests". |
 | design | `REVIEW.md` Review 1. `CONTRIBUTING.md` "Coding Guidelines" (it has the allowed dependencies of `core` and `runsc`). `.gemini/styleguide.md` "Coding guidelines". |
 | style-description | `AGENTS.md` "gVisor code conventions" and "Git / GitHub / PR Guidelines" (stop at "Buildkite CI results"). `REVIEW.md` Review 1 (naming, comments, description). `.gemini/styleguide.md` "Style". |
 | security, hardening | `REVIEW.md` Review 4. `SECURITY.md` "Security issue taxonomy" and "Attacker prerequisites". `AGENTS.md` "Security first". |
@@ -26,64 +34,109 @@ Read another section only when a finding depends on it, and cite it.
 | docs | Nothing more. |
 | catch-all | `REVIEW.md` §2 (Reviews 1 to 4). To propose a lens: the agent list in `AGENTS.md` "Adversarial review". |
 | any other lens (a catch-all proposal) | The sections that the coordinator names in the `Lens:` objective. If it names none, list the headings of `REVIEW.md` and `AGENTS.md`, read the ones that match your objective, and say so under CHECKED. |
-| coordinator | `REVIEW.md` "Four-Gate Verification Filter", §3, and §4, and the title of each Review in §2 (the lens objectives). `AGENTS.md` "Performance sensitivity" (the hot paths, to choose the lenses), "Git / GitHub / PR Guidelines", and "Adversarial review". For a lens proposal that you start, name its sections in the `Lens:` objective. |
+| coordinator | `REVIEW.md` "Four-Gate Verification Filter", §3, and §4, and the title of each Review in §2 (the lens objectives). `AGENTS.md` "Performance sensitivity" (the hot paths, to choose the lenses), "Git / GitHub / PR Guidelines", and "Adversarial review". For a lens proposal that you start, name its sections in the `Lens:` objective. When you draft pr-review comments: `examples.md` in this directory. |
 
 If a file is missing (old branch), read it from the default branch instead. If
 this overlay and an in-tree file disagree on what to check or on a severity,
-the in-tree file wins. The review process (who reviews, gates, rounds) follows
-the kit, with the deviations below. For Gates 1-3 and the review-comment
-format, the `REVIEW.md` text refines the kit's generic version (for example,
-its list of untrusted boundaries for Gate 1).
+the in-tree file wins, except for the deviations below. For Gates 1-3, the
+`REVIEW.md` text refines the kit's generic version (for example, its list of
+untrusted boundaries for Gate 1).
 
 ## Deliberate deviations from `AGENTS.md` and `REVIEW.md`
 
 The kit keeps these on purpose. They are not conflicts to resolve in favor of
 the in-tree files:
-- **Read-only reviewers.** `AGENTS.md` lets reviewer agents edit code in
-  their own worktree. Our reviewers stay read-only, and the coordinator runs
-  Gate 4 (see `coordinator.md`).
-- **Round cap.** `AGENTS.md` asks the human after the tenth round. The kit's
-  cap (see the self-review skill) is lower.
-- **Benchmarks.** `AGENTS.md` has the coordinator run benchmarks after a
-  fix that may change performance. The kit runs benchmarks only with the
-  user's permission (the `benchmark` skill and /shipme's benchmark gate).
-- **Context for the correctness lens.** `AGENTS.md` starts every sub-agent
-  with minimal context. The kit gives the correctness reviewer a blind brief
-  (the problem, not the solution) and then the author's reasoning, so that
-  it forms its own root cause first and then verifies the author's claims.
-  Every reviewer also gets the risk tier.
-- **Gate failures are argued, not dropped.** `REVIEW.md` drops findings that
-  fail Gates 1-3. The kit argues them with the reviewer first, which is the
-  `AGENTS.md` rule ("do not reject a finding unless the sub-agent agrees").
-  NITs are the exception (below).
-- **Merged reviewers below the High tier.** `AGENTS.md` lists security and
-  security hardening, the two performance agents, and stylistic and
-  documentation as separate agents. Below High, the kit gives each group
-  (at Medium also with design and concurrency) to one reviewer with all
-  its objectives (see "Lenses"). `AGENTS.md` itself
-  says to scale the number of sub-agents to the size and risk of the change.
-- **No free-range agent.** `AGENTS.md` starts one for any change. The kit
-  lets the catch-all reviewer propose missing lenses instead
-  (`lenses.md`), so a round has no reviewer whose only output is more
-  reviewers. For that, catch-all also gets the list of the round's
-  lenses.
-- **Three reviewers at the Low tier.** `AGENTS.md` says that some agents
-  must be present for any change, and `REVIEW.md` §2 has four reviews. At
-  Low, self-review starts only the Low set below, whatever files the
-  change touches, and pr-review leaves out Review 3 and Review 4 (see
-  "Lenses").
-- **Fewer and smaller follow-up rounds.** The kit starts another round only
-  when the fixes need one (the self-review skill, "Later rounds"), and
-  that round, like every round of a `--delta` review, runs the follow-up
-  set in `lenses.md`: one correctness reviewer plus the lenses that the
-  fixes touch. That reviewer also covers catch-all and gets our reasoning
-  in its brief, so those rounds have no separate, minimal-context
-  catch-all agent.
-- **NITs are not argued.** The coordinator settles each NIT without asking
-  its reviewer (`coordinator.md`, "Arguing"), and lists the ones it left
-  for the user.
+- **Read-only reviewers.** Reviewers don't edit code. The coordinator runs
+  Gate 4 (`coordinator.md`).
+- **Rounds and fan-out.** `AGENTS.md` runs rounds until the agents stop
+  finding issues; the kit caps them (self-review skill). Later rounds and
+  `--delta` rounds use the follow-up set in `lenses.md`, whose
+  correctness reviewer also covers catch-all and gets the author's
+  reasoning in its brief (`AGENTS.md` starts follow-up rounds with no
+  more context than the first). Below the High tier, some lenses share a
+  reviewer ("Lenses"). Low runs three reviewers, and pr-review at Low
+  leaves out Review 3 and Review 4. There is no free-range agent:
+  catch-all proposes missing lenses (`lenses.md`). The `AGENTS.md`
+  change-simplification agent is part of the design lens.
+- **Benchmarks** run only with the user's permission (the `benchmark`
+  skill and /shipme's benchmark gate).
+- **Context for the correctness lens.** It gets a blind brief first, then
+  the author's reasoning. Every reviewer gets the risk tier.
+- **Gate failures are argued, not dropped** (the `AGENTS.md` rule), except
+  NITs, which the coordinator settles alone (`coordinator.md`, "Arguing").
+  A finding is argued for at most two exchanges, not the three in
+  `AGENTS.md`.
 - **Sections, not whole files.** Each reviewer reads only the in-tree
   sections for its lens (the table above).
+- **Test coverage is not a finding by itself.** `REVIEW.md` Review 2 asks
+  for proportional tests. This overlay reports a missing test only under
+  the conditions in "Tests", and puts the tests lens on test validity
+  instead of the "missing test cases" objective of the `AGENTS.md`
+  testing exhaustivity agent and the kit's Mutation check.
+- **When the tests lens runs.** `AGENTS.md` leaves it out for test-only
+  changes. This overlay runs it for them too, because test validity
+  matters most there ("Lenses").
+- **Finding standard.** Behavior findings need a trigger and an observed
+  result ("Finding standard"). The `REVIEW.md` severity labels stay the
+  floor for findings that meet it.
+- **Reviewers may read Linux source** to learn Linux behavior (the kernel
+  skill forbids it). Findings and comments describe only the behavior,
+  never the code (see "Linux parity").
+- **Comment format.** pr-review comments follow "pr-review report
+  conventions": longer inline comments than the 1–3 sentence budget in
+  `REVIEW.md` §1, and a top-level comment that starts with what was
+  verified. The rest of `REVIEW.md` §4 (label order, the `**Security:**`
+  summary) still applies.
+
+## Finding standard
+
+**Behavior findings** claim that the code does something wrong at run time:
+correctness, security, concurrency, performance, and test validity. A
+behavior finding at BLOCKER, RED FLAG, or MINOR must give all five items
+below. If you can't give the trigger and the observed result, report a
+QUESTION or drop it. "This might race" and "this could be slow" are not
+findings.
+
+**Rule findings** claim that the change breaks a rule: design, naming,
+comments, description, docs, hardening, and the missing-test rules in
+"Tests". A rule finding needs the file:line (or "whole change"), the rule
+it breaks with its source (a `REVIEW.md` label, an `AGENTS.md` rule, or the
+local precedent for Gate 3), and the smallest fix or the symbols that go
+away. For a missing test, the rule is in "Tests", and the location is the
+Linux-visible change that no test exercises. "Consider adding a test" is
+not a finding.
+
+The five items for a behavior finding:
+
+1. **Mechanism:** the functions, fields, and state involved, with
+   file:line.
+2. **Trigger:** a concrete sequence. Give the setup (platform, network
+   stack, cgroup version, arch, mount layout) and the operations in order.
+   Use real values: sizes, flags, errnos.
+3. **Observed vs expected:** what gVisor does, and what Linux does (or what
+   the invariant requires). "Before this PR it returned `EOPNOTSUPP`; now it
+   returns success and drops the setting" is the right shape.
+4. **Evidence:** traced code (level 3) at least. Your sandbox can't run
+   bazel. Put the command that would show it (a test target with a filter,
+   a syscall test on `native` and a `runsc_systrap` variant) in the `GATE4` plan or
+   in `evidence:`, so the coordinator can run it. Say what you traced and
+   what you didn't.
+5. **Smallest fix:** prefer an existing path that already handles the
+   case. Name it ("the existing unmap/`DecRef` path already handles
+   outstanding page reads").
+
+In the reviewer's output, the mechanism goes in `where:` and `evidence:`,
+the trigger and observed vs expected in `scenario:`, and the smallest fix
+in `fix:`.
+
+Before you write a finding, check its conclusion one more time against the
+code. One finding per root cause: put the other places it shows up in the
+same finding.
+
+## Mechanism probes
+
+The gVisor mechanisms to trace are in `probes.md` in this directory. Its
+table says which probes each lens reads. Read only those sections.
 
 ## Risk tiers
 
@@ -93,7 +146,8 @@ defaults. They set the depth of the security and performance lenses.
 ## Lenses
 
 Use these sets instead of the kit defaults. Give each reviewer the lens name
-and the matching objective from `AGENTS.md` or `REVIEW.md`.
+and the matching objective from `AGENTS.md` or `REVIEW.md`, except for the
+tests lens, whose objective is in "Tests".
 
 **self-review** (our own changes): the "Adversarial review" set in `AGENTS.md`.
 
@@ -103,12 +157,13 @@ and the matching objective from `AGENTS.md` or `REVIEW.md`.
 | stylistic | style-description | always |
 | catch-all | catch-all | always |
 | free-range | (none: catch-all proposes lenses) | never |
-| testing exhaustivity | tests | unless the change only touches tests, build infra, or docs |
+| testing exhaustivity | tests (objective in "Tests") | unless the change only touches build infra or docs |
 | security | security | any Sentry, gofer, `runsc`, or seccomp change |
 | security hardening | hardening | any Sentry, gofer, `runsc`, or seccomp change |
 | performance regression | performance, labeled `performance-regression` | any Sentry, gofer, or `runsc` change, or a hot path in `AGENTS.md` |
 | performance optimization | performance, labeled `performance-optimization` (a separate reviewer at the High tier) | same as performance regression |
 | documentation | docs | when the change can make docs wrong |
+| change-simplification | design | any change with non-test code |
 | (`REVIEW.md` Review 1) | design | any change with non-test code |
 
 Add **concurrency** (`REVIEW.md` Review 3, concurrency part) when the change
@@ -119,7 +174,9 @@ holds, it holds. The tier says how many reviewers carry them (`lenses.md`,
 "Merged reviewers"):
 
 - **Low: 3 reviewers.** correctness, `style-docs` (style-description +
-  docs), and catch-all. The "When" column doesn't add more at this tier:
+  docs), and catch-all. When the change adds or changes tests, pass
+  correctness as `correctness (also covers tests)`, with both objectives.
+  The "When" column doesn't add more reviewers at this tier:
   catch-all confirms that no isolation boundary or hot path is affected.
   If it reports that one is, the tier is not Low: classify again and
   start the missing reviewers of the new tier as a second batch.
@@ -149,18 +206,21 @@ delta (`lenses.md`, "`--delta` mode").
 | `REVIEW.md` review | Kit lens |
 |---|---|
 | Review 1: architecture, YAGNI, naming, comments, description | design (also covers style-description) |
-| Review 2: correctness, error integrity, Linux parity, tests | correctness (also covers tests) |
+| Review 2: correctness, error integrity, Linux parity | correctness |
+| Review 2: tests | tests (objective in "Tests"), with the self-review condition |
 | Review 3: performance, benchmarking, concurrency | performance (also covers concurrency) |
 | Review 4: security and isolation boundaries | security (also covers hardening) |
 | unanchored catch-all | catch-all |
 
 Pass each lens as the table names it, for example `Lens: design (also covers
 style-description): <objective>`, so that the reviewer reads the sections of
-both. Run all five at the Medium and High tiers. At Low, run three: design,
-correctness, and catch-all, which confirms that no isolation boundary or
-hot path is affected. If it reports that one is, the tier is not Low:
-classify again and start the other two as a second batch. Add **docs** when
-the change alters behavior that the documentation describes.
+both. At the Medium and High tiers, run all of them; run tests only when
+its condition holds.
+At Low, run three: design, correctness (`correctness (also covers tests)`
+when the change adds or changes tests), and catch-all, which confirms that no isolation
+boundary or hot path is affected. If it reports that one is, the tier is
+not Low: classify again and start the others as a second batch. Add
+**docs** when the change alters behavior that the documentation describes.
 
 Context override for pr-review: the design lens gets the PR description and
 commit messages, because Review 1 checks them.
@@ -183,68 +243,123 @@ the fix are at least BLOCKER. Claims about safety or scale that nothing
 enforces, abstractions with one implementation, options nobody asked for,
 nested error checks that fall through, names tied to the diff, and comments
 that only make sense next to the diff are at least MINOR. These are not style
-nits.
+nits. A floor applies only to a finding that meets the "Finding standard".
 
-## Security (in addition to `REVIEW.md` Review 4)
+## Tests
 
-- **Attacker and impact:** label every security finding with the attacker
-  prerequisite and the impact category (both lists are in `REVIEW.md`
-  Review 4 and `SECURITY.md`).
-- **Compromised Sentry:** can a compromised Sentry do more after the change
-  than before it?
-- **Host syscalls and seccomp:** a new host syscall or a wider seccomp filter
-  is at least a RED FLAG until it is justified.
+**Objective of the tests lens** (pass it in `Lens:`): are the tests in the
+change *valid*? A test is valid when it fails without the fix for the
+expected reason, checks the behavior that the fix changes, and passes on
+every native kernel and platform that CI runs. For the reviewer that has
+this objective, it replaces the lens catalog's "missing test cases"
+objective and the reviewer's **Mutation check**. Check:
 
-## Concurrency (in addition to `REVIEW.md` Review 3)
+- **Vacuous or masking tests:** does the test pass with the fix reverted?
+  Does the test do the work that the runtime should do (it writes
+  `cpu.max` itself, or warms the ARP cache so the cold path never runs)? Is
+  the value read at a moment when the bug can't show (a counter read after
+  the packets already reached the link)? Does a helper return zero for a
+  missing value, so that "unchanged" assertions pass without reading
+  anything? Does a test claim to cover a new condition but pass when one
+  of its terms is removed (`REVIEW.md`: "uncovered condition conjuncts",
+  `Blocking`)?
+- **Native validity:** does the syscall test pass on `native` across kernel
+  versions and configs (`probes.md`, "Environment matrix")? Use
+  `IsRunningOnGvisor()` only for behavior that Linux leaves undefined or
+  that would harm a native CI host (a case that hung the native host must
+  be gVisor-only).
+- **Flakiness:** `time.Sleep` synchronization, exact allocation counts
+  (`testing.AllocsPerRun` counts allocations from the whole process),
+  wall-clock assumptions about CPU time, dependence on the runner's stdout
+  type.
+- **Lint and analyzers in tests:** `checklocks`, clang-format, clang-tidy.
+- **The right kind of test:** Linux-visible behavior needs a syscall test
+  (or packetimpact/packetdrill for wire behavior). A Go unit test doesn't
+  replace it.
 
-- Trace the lock order across callers and callbacks. Look for inversions with
-  existing orders (for example `Inotify.mu` → `Watches.mu` → `Inotify.evMu`).
+**When a missing test is a finding:**
+- BLOCKER: the change alters Linux-visible behavior and no syscall,
+  packetimpact, or packetdrill test exercises it.
+- MINOR: a reviewer found a concrete failure scenario (per the "Finding
+  standard") and no test covers it. Put the test request in the finding
+  for that scenario, not in a separate finding.
+- Otherwise, don't report coverage gaps. Never ask for a dedicated test of a
+  trivial guard.
+
+**Gate 4:**
+- Targets: list the syscall test targets
+  (`//test/syscalls:<name>_test_native` and the `runsc` variant that runs
+  the changed path) and the Go test targets. Pick the variant from the
+  code the fix changes (`test/runner/defs.bzl`; check the rule in
+  `test/syscalls/BUILD`):
+  - gofer or lisafs code: `<name>_test_runsc_systrap_shared` or
+    `<name>_test_runsc_ptrace` (no directfs);
+  - directfs code: `<name>_test_runsc_systrap_directfs`;
+  - save/restore: a variant that ends in `_save` or `_save_resume`;
+  - host networking, overlay, or FUSE: `<name>_test_runsc_systrap_hostnet`,
+    `_overlay`, or `_fuse`;
+  - otherwise: the default systrap variant,
+    `<name>_test_runsc_systrap_directfs` (or `<name>_test_runsc_systrap`
+    when the rule sets `add_directfs = False`).
+  A variant that doesn't run the changed code passes without the fix and
+  proves nothing.
+- Only `*_runsc_*` targets and Go tests must fail with the production
+  change reverted. `_test_native` targets run on host Linux, so they must
+  pass both with and without the change: they show that the test matches
+  Linux.
+- Test files: `*_test.go`, everything under `test/`, and `BUILD` files
+  count as tests (don't revert them). If a `BUILD` file also changes a
+  production rule, revert that hunk too.
 
 ## Linux parity
 
-- The evidence for Linux behavior is a syscall test that passes on `native` (or
-  packetimpact or packetdrill for wire behavior). Don't read or cite Linux
-  source or man pages (`.agents/skills/gvisor-kernel-development/SKILL.md`; for
-  Linux behavior it wins over `.gemini/styleguide.md` and over `REVIEW.md`
-  Review 2, which allow public documentation). A claim with no syscall test
-  behind it stays at level 1 on the evidence ladder.
-- Cite RFC sections for protocol behavior.
+- The best evidence for Linux behavior is a syscall test that passes on
+  `native` (or packetimpact or packetdrill for wire behavior). Cite RFC
+  sections for protocol behavior.
+- **Reviewers may read Linux source as a reference** to learn what Linux
+  does that a program can observe (an errno, its order relative to other
+  checks, when a counter changes, when a charge is released). Rules:
+  - In findings, report drafts, and PR comments, describe only the Linux
+    behavior ("Linux returns `EMSGSIZE` and still sends the tail
+    segment"). Don't refer to specific Linux code: no links, file names,
+    function names, line numbers, or pasted code.
+  - Use it only to learn *what* Linux does, never to suggest *how* to
+    structure the gVisor code. gVisor is Apache-2.0; keep its code
+    independent of GPL code.
+  - Behavior learned from source is level 2 on the evidence ladder. Prefer
+    a native syscall test (level 4) and put it in the `GATE4` plan, or ask
+    the author for one when the behavior matters.
 - **Code comments** may cite Linux UAPI or ABI definitions and RFC
-  sections. They must not cite Linux source functions (`AGENTS.md`:
-  references to Linux source are limited to ABI). The in-tree files disagree
-  on man pages: the `REVIEW.md` keep-list allows "public Linux
-  documentation", and the kernel skill says not to "refer to" man pages. This
-  overlay follows the stricter kernel skill, so ask authors to remove
-  man-page references too.
-
-## Tests (in addition to `REVIEW.md` Review 2)
-
-- Gate 4 targets: list the syscall test targets
-  (`//test/syscalls:<name>_test_native` and `..._test_runsc_ptrace`) and the
-  Go test targets. Only `*_runsc_*` targets and Go tests must fail with the
-  production change reverted. `_test_native` targets run on host Linux, so
-  they must pass both with and without the change: they show that the test
-  matches Linux.
-- Gate 4 test files: `*_test.go`, everything under `test/`, and `BUILD`
-  files count as tests (don't revert them). If a `BUILD` file also changes a
-  production rule, revert that hunk too.
+  sections. They must not cite Linux source functions (`AGENTS.md`) or man
+  pages (the kernel skill; the `REVIEW.md` keep-list allows "public
+  doc" citations, and this overlay follows the stricter kernel skill). Ask
+  authors to remove such references
+  and to describe the observable behavior instead.
 
 ## Performance claims
 
-Check the 7 benchmark questions in `REVIEW.md` Review 3.
+Check the 7 benchmark questions in `REVIEW.md` Review 3. When the change
+moves a cost (for example from the first GPU container start to every
+sandbox start), ask for the benchmark that covers the new place.
 
 ## Other checks
 
+- **Merge with `master` and CI (coordinator):** before you start the
+  reviewers (`REVIEW.md` §2 Step 0), check the three-way merge with the
+  current `master` (`git merge-tree`), not only the conflicts: callers or
+  tests added on `master` since the fork point may still use an old
+  signature. Read the failed CI jobs (Buildkite, lint, nogo) and find the
+  root cause in the log. Reviewers can't do this: their sandbox has no
+  network and a read-only repo. Report a problem as a finding with source
+  `coordinator`.
+
 - **Compatibility code:** a compatibility fix needs a `COMPATIBILITY:*` tag in
   the commit message or PR description, and a real-world app where the tag
-  requires one (`AGENTS.md`).
-- **Checkpoint/restore:** check whether old saved state must still load,
-  whether the format version must be bumped (`.gemini/styleguide.md`), and
-  whether the ordering in save/restore hooks is safe.
-- **runsc, shim, or containerd changes:** consider each runtime setup
-  separately: k8s with the systemd or cgroupfs cgroup driver, Docker,
-  standalone runsc, cgroup v1 and v2, rootless. Bugs often hide in the setup the
-  author didn't test.
+  requires one (`AGENTS.md`). The description must match the final
+  behavior (for example a new rollout condition).
+- **Design:** prefer one mechanism over a mode added on top of another.
+  Find where the decision is really made (for example, nvproxy is decided
+  at boot) and put the work there.
 
 ## Build and test commands
 
@@ -256,7 +371,7 @@ instead of running them.
 - `bazel test //path/to:target`, or `make test TARGETS=//path/to:target` (Docker
   wrapper).
 - Syscall tests: `bazel test //test/syscalls:<name>_test_native` and
-  `<name>_test_runsc_ptrace`, or `make syscall-tests TARGETS=...`.
+  the `runsc` variant that runs the changed path (see "Tests"), or `make syscall-tests TARGETS=...`.
 - **Worktree cleanup:** run `make bazel-shutdown` in a worktree before you
   delete it (Gate 4 worktrees, pr-review worktrees).
 
@@ -264,8 +379,30 @@ instead of running them.
 
 - Reports go to `~/workspace/reviews/pr-<n>.md` (re-reviews:
   `pr-<n>-rev<k>.md`). Older reports may be at `~/workspace/gvisor-pr-<n>-review.md`.
-- Follow `REVIEW.md` §4 for the top-level comment. For Medium- and High-tier
-  PRs, add a 1–4 sentence `**Security:**` summary of the boundary and impact
-  assessment.
 - Write the "Review comments" section in ASD-STE100 Simplified Technical English:
   short sentences, one instruction per sentence, active voice, no idioms.
+  Read `examples.md` in this directory before you draft it.
+- **Top-level comment:** first what was verified and on which setup ("The
+  pidfd suite passed on systrap, including save/restore."), then the count
+  and area of the findings ("I found three cases where a restored
+  application can lose its GPU identity."). For a clean PR, only the first
+  part. For Medium- and High-tier PRs, add a 1–4 sentence `**Security:**`
+  summary of the boundary and impact assessment. For a design that needs
+  rework, use numbered points (at most about 5), each with the symbols to
+  remove or merge.
+- **Re-review top-level comment:** "I verified <the earlier fixes>." Then
+  the findings that remain or are new.
+- **Inline comments:** this replaces the kit's 1–3 sentence rule. Each
+  comment has:
+  1. A first line in bold with the claim, in the imperative ("**Bound the
+     host-side read of the restore diagnostic.**"), with the
+     upstream severity label before it (`Blocking:`, `Minor:`, `Nit:`).
+  2. One paragraph (3–6 sentences): the mechanism, the trigger, and what
+     gVisor does compared with Linux or the invariant. Give the numbers and
+     the setup. Say what you ran, if anything.
+  3. The ask, in one or two sentences: "Please …" for a clear fix, "Could
+     we …?" when there is a design choice. Name the existing path to reuse.
+  4. Optional: one link (a failing CI job, an RFC section). No links or
+     references to Linux source (see "Linux parity").
+- Put each finding at the line where the fix goes. Don't repeat one root
+  cause in several comments; mention the other places in the same comment.

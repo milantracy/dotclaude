@@ -20,7 +20,9 @@ The `AGENTS.md` PR checklist requires adversarial review. The review gate
      `bazel query 'tests(rdeps(//..., set(<changed files>), 2))'`.
    - If a changed file is under `test/syscalls/linux/`, or the change alters
      syscall behavior in `pkg/sentry`, add the matching
-     `//test/syscalls:<name>_test_native` and `..._test_runsc_ptrace` targets.
+     `//test/syscalls:<name>_test_native` target and the `runsc` variant
+     that runs the changed path (the list in `review.md`, "Tests"; for
+     example `..._test_runsc_systrap_shared` for gofer or lisafs code).
    - If the set has more than about 30 targets (common for core packages like
      `pkg/sentry/kernel` or `pkg/state`), show the list and ask which to run.
      Never start an unbounded test run without asking.
