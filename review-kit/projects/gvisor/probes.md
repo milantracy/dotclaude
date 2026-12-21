@@ -3,6 +3,27 @@
 Part of the gVisor review overlay (`review.md`). Read by the code-reviewer
 agent: each reviewer reads only the probes for its lens.
 
+This file has the probes that apply to any part of gVisor. The deeper
+probes for each subsystem are in `probes/` in this directory. This table
+is the only list of which file covers which paths. Each entry is a path
+prefix from the repository root. Read every file whose row matches a path
+in the diff (a path can match more than one row), and in each file only
+the sections that its table gives your lens:
+
+| Diff touches | File |
+|---|---|
+| `pkg/sentry/vfs`, `pkg/sentry/fsimpl`, `pkg/sentry/fsutil`, `pkg/fsutil`, `pkg/sentry/kernel/pipe`, `pkg/sentry/syscalls/linux/sys_splice.go`, `pkg/sentry/syscalls/linux/sys_xattr.go`, `pkg/lisafs`, `runsc/gofer`, `runsc/cmd/sandboxsetup/gofer_mount.go` | `probes/fs.md` |
+| `pkg/sentry/kernel`, `pkg/sentry/mm`, `pkg/sentry/pgalloc`, `pkg/sentry/memmap`, `pkg/sentry/platform`, `pkg/sentry/arch`, `pkg/sentry/time`, `pkg/sentry/syscalls`, `pkg/sentry/control`, `pkg/sentry/usage`, `pkg/sentry/hostmm`, `pkg/sentry/loader`, `pkg/sentry/state`, `pkg/sentry/ktime`, `vdso`, `pkg/state`, `pkg/safemem`, `pkg/usermem`, `pkg/segment`, `pkg/ring0` | `probes/kernel-mm.md` |
+| `pkg/tcpip`, `pkg/sentry/socket`, `pkg/sentry/inet`, `pkg/sentry/syscalls/linux/sys_socket.go`, `pkg/sentry/devices/tundev`, `pkg/xdp`, `test/packetimpact`, `test/packetdrill` | `probes/net.md` |
+| `runsc` (except `runsc/gofer`), `pkg/shim`, `pkg/seccomp`, `pkg/bpf`, `tools`, `images`, `.buildkite`, `.github`, `Makefile`, and `BUILD` or `*.bzl` files under `runsc` or `tools` or at the repository root | `probes/runsc.md` |
+| `pkg/sentry/devices/nvproxy`, `pkg/sentry/devices/tpuproxy`, `pkg/sentry/devices/rdmaproxy`, `pkg/abi/nvgpu`, `pkg/abi/tpu`, `pkg/rdma`, `test/gpu` | `probes/devices.md` |
+| `test/syscalls`, `test/util`, `test/runner`, `test/e2e`, `test/root` | `probes/syscall-tests.md` |
+
+Each file's table says who reads its sections. "Test validity" goes to the
+tests lens (and catch-all), except in `probes/syscall-tests.md`, where most
+sections also go to correctness: the diff changes test code, and whether
+those tests are valid is part of the change's correctness.
+
 For each probe that the diff touches and your lens covers, trace it
 through the code. Report only what you can trigger (the "Finding standard"
 in `review.md`). Under CHECKED, list the probes that you traced.
@@ -20,6 +41,8 @@ its objective names some.
 | Sentry-to-host boundary | correctness, catch-all, security, hardening |
 | `runsc` lifecycle and persisted state | correctness, catch-all, security |
 | Resource accounting and limits | correctness, catch-all, security, performance |
+| Bounded work under locks | correctness, catch-all, performance, security |
+| Validate, then commit | correctness, catch-all, concurrency, security |
 | Behavior that existing callers see | correctness, catch-all, design |
 | Environment matrix | correctness, catch-all, tests |
 | Hot-path side effects | performance |
@@ -56,12 +79,26 @@ its objective names some.
 - Readiness: can a restored sandbox reach the state that later operations
   (start a subcontainer, `runsc update`) need, while background loading
   continues?
+- A checkpoint that reports success must be restorable. Reject state that
+  restore can't rebuild at save time, not at restore.
+- State that was published and then reset on restore (a shared page, a
+  cached value): what does a reader see before the first update? The zero
+  value must mean "not ready" and make the reader fall back.
+- A restore must not give the workload more than the destination allows
+  (security state, device grants, limits saved in the checkpoint).
 
 ## Locks, blocking, and wakeups
 
 - Is a lock held across a host syscall, a gofer RPC, a checkpoint read, or
   a wait? Who else takes that lock, and on which path (a page fault takes
   `MemoryManager.activeMu`)?
+- When the diff *stops* holding a lock across a wait or I/O: list every
+  operation that the lock used to serialize with the waiter (discard,
+  fork, destroy, a second fault), and check that each one is safe while
+  the wait is in progress. After the wait, revalidate what the lock
+  protected.
+- Recursive read locks deadlock once a writer is queued, and two locks of
+  the same lockdep class taken together panic under `--config=lockdep`.
 - Lock order across callers and callbacks; compare with existing orders
   (for example `Inotify.mu` → `Watches.mu` → `Inotify.evMu`).
 - `waiter.Queue`: can a registration miss a notify? Can a sender write to a
@@ -113,6 +150,34 @@ Treat the Sentry as compromised.
   share?
 - Can sandbox-controlled input make a queue or map grow without a bound, or
   cost more per operation (a scan under a lock on each enqueue)?
+
+## Bounded work under locks
+
+- Name the lock and the loop bound. Is the cost proportional to the
+  requested range or object, or to every VMA, PMA, task, NIC, or dentry in
+  the sandbox? Can an unprivileged guest make that number large
+  (fragment with `mprotect`, fork, leave zombies, fill a cache)?
+- Is a scan that holds a lock given a budget and a cursor to resume? An
+  unfinished scan must not be treated as "nothing found".
+- Is a total kept incrementally, or recomputed by a scan on each
+  operation?
+
+## Validate, then commit
+
+- Check and act under the same lock: does the check read state that
+  another path changes under a lock the check doesn't hold? Is the lock
+  dropped between the check and the change?
+- Resolve once and act on the object that passed the check: a path
+  resolved twice, or a name looked up again, can reach a different object.
+  Opens can have side effects (a FIFO registers a reader, a device runs its
+  open handler), so check the type before the open.
+- Check budgets and limits before destroying the old state (`MAP_FIXED`
+  over an existing mapping, a replace that unmaps first). On failure, is
+  the old state intact?
+- Partial progress with an error (a fault after a prefix was copied, an
+  interrupt mid-operation): do the offsets, queues, and counters advance by
+  exactly what was reported? Do the side effects of the committed prefix
+  still run (wakeups, SUID clearing, size changes)?
 
 ## Behavior that existing callers see
 
