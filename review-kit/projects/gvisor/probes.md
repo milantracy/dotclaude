@@ -15,9 +15,9 @@ the sections that its table gives your lens:
 | `pkg/sentry/vfs`, `pkg/sentry/fsimpl`, `pkg/sentry/fsutil`, `pkg/fsutil`, `pkg/sentry/kernel/pipe`, `pkg/sentry/syscalls/linux/sys_splice.go`, `pkg/sentry/syscalls/linux/sys_xattr.go`, `pkg/lisafs`, `runsc/gofer`, `runsc/cmd/sandboxsetup/gofer_mount.go` | `probes/fs.md` |
 | `pkg/sentry/kernel`, `pkg/sentry/mm`, `pkg/sentry/pgalloc`, `pkg/sentry/memmap`, `pkg/sentry/platform`, `pkg/sentry/arch`, `pkg/sentry/time`, `pkg/sentry/syscalls`, `pkg/sentry/control`, `pkg/sentry/usage`, `pkg/sentry/hostmm`, `pkg/sentry/loader`, `pkg/sentry/state`, `pkg/sentry/ktime`, `vdso`, `pkg/state`, `pkg/safemem`, `pkg/usermem`, `pkg/segment`, `pkg/ring0` | `probes/kernel-mm.md` |
 | `pkg/tcpip`, `pkg/sentry/socket`, `pkg/sentry/inet`, `pkg/sentry/syscalls/linux/sys_socket.go`, `pkg/sentry/devices/tundev`, `pkg/xdp`, `test/packetimpact`, `test/packetdrill` | `probes/net.md` |
-| `runsc` (except `runsc/gofer`), `pkg/shim`, `pkg/seccomp`, `pkg/bpf`, `tools`, `images`, `.buildkite`, `.github`, `Makefile`, and `BUILD` or `*.bzl` files under `runsc` or `tools` or at the repository root | `probes/runsc.md` |
+| `runsc` (except `runsc/gofer`), `sandboxexec`, `pkg/shim`, `pkg/seccomp`, `pkg/bpf`, `tools`, `images`, `.buildkite`, `.github`, `Makefile`, and `BUILD` or `*.bzl` files under `runsc` or `tools` or at the repository root | `probes/runsc.md` |
 | `pkg/sentry/devices/nvproxy`, `pkg/sentry/devices/tpuproxy`, `pkg/sentry/devices/rdmaproxy`, `pkg/abi/nvgpu`, `pkg/abi/tpu`, `pkg/rdma`, `test/gpu` | `probes/devices.md` |
-| `test/syscalls`, `test/util`, `test/runner`, `test/e2e`, `test/root` | `probes/syscall-tests.md` |
+| `test/syscalls`, `test/util`, `test/runner`, `test/e2e`, `test/root`, `test/benchmarks`, `pkg/test` | `probes/syscall-tests.md` |
 
 Each file's table says who reads its sections. "Test validity" goes to the
 tests lens (and catch-all), except in `probes/syscall-tests.md`, where most
@@ -26,7 +26,10 @@ those tests are valid is part of the change's correctness.
 
 For each probe that the diff touches and your lens covers, trace it
 through the code. Report only what you can trigger (the "Finding standard"
-in `review.md`). Under CHECKED, list the probes that you traced.
+in `review.md`). Under CHECKED, name the probes that you traced on one
+line, by heading only. Add detail (the entry points and paths that you
+followed) for at most the three probes closest to the diff, one line
+each.
 
 Read only the sections for your lens: Grep for the `## <probe>` heading,
 then Read that range. The table lists every lens that reads a probe. A
@@ -46,6 +49,12 @@ its objective names some.
 | Behavior that existing callers see | correctness, catch-all, design |
 | Environment matrix | correctness, catch-all, tests |
 | Hot-path side effects | performance |
+| Untrusted values | correctness, catch-all, security |
+| Calls made under a lock | correctness, catch-all, concurrency |
+| Publish when complete, unwind on failure | correctness, catch-all, concurrency |
+| Every entry point and sibling | correctness, catch-all, concurrency, security |
+| Restore on a different host | correctness, catch-all, security |
+| Fields owned by another task or object | correctness, catch-all, concurrency |
 
 ## Lifetimes and references
 
@@ -74,8 +83,11 @@ its objective names some.
 - With lazy or async page loading: can the application change a page that
   is still unloaded (`MADV_DONTNEED`, unmap, decommit), so that a later load
   brings back stale data?
-- Old saved state must still load; check whether the format version must
-  change (`.gemini/styleguide.md`). `state:"nosave"` fields must be rebuilt.
+- Formats with a compatibility promise: the filesystem checkpoint files
+  and the pgalloc metadata must still load from binaries up to 12 months
+  old, so a layout change needs a version bump (`.gemini/styleguide.md`).
+  The main state stream has no such promise: it loads only into a binary
+  with the same schema. `state:"nosave"` fields must be rebuilt.
 - Readiness: can a restored sandbox reach the state that later operations
   (start a subcontainer, `runsc update`) need, while background loading
   continues?
@@ -90,15 +102,20 @@ its objective names some.
 ## Locks, blocking, and wakeups
 
 - Is a lock held across a host syscall, a gofer RPC, a checkpoint read, or
-  a wait? Who else takes that lock, and on which path (a page fault takes
-  `MemoryManager.activeMu`)?
+  a wait? Who else takes that lock, and on which path?
 - When the diff *stops* holding a lock across a wait or I/O: list every
   operation that the lock used to serialize with the waiter (discard,
   fork, destroy, a second fault), and check that each one is safe while
   the wait is in progress. After the wait, revalidate what the lock
   protected.
-- Recursive read locks deadlock once a writer is queued, and two locks of
-  the same lockdep class taken together panic under `--config=lockdep`.
+- Recursive read locks deadlock once a writer is queued. Under
+  `--config=lockdep`, a second `Lock` or `RLock` of the same class on one
+  goroutine panics, also on a different object, unless it uses
+  `NestedLock`. Lockdep tracks only the generated mutex types
+  (`declare_mutex`); it doesn't see a plain `sync.Mutex`. The checklocks
+  analyzer (nogo) doesn't report a double `Lock` or an unbalanced `Unlock`
+  of a `pkg/sync` mutex; trace those by hand. The `checklocks` build tag
+  panics on a double lock at run time, but only on paths that a test runs.
 - Lock order across callers and callbacks; compare with existing orders
   (for example `Inotify.mu` → `Watches.mu` → `Inotify.evMu`).
 - `waiter.Queue`: can a registration miss a notify? Can a sender write to a
@@ -144,10 +161,7 @@ Treat the Sentry as compromised.
 
 - Memory and cgroup accounting after the change: are pages charged once,
   released, and visible to `memory.current`?
-- Socket buffers: when is the send-buffer charge released? Linux releases
-  it when the packet leaves the socket's ownership (TUN queue, peer IP
-  input). Is a per-socket charge used to bound a queue that many sockets
-  share?
+- Is a per-socket charge used to bound a queue that many sockets share?
 - Can sandbox-controlled input make a queue or map grow without a bound, or
   cost more per operation (a scan under a lock on each enqueue)?
 
@@ -198,13 +212,111 @@ Treat the Sentry as compromised.
   untyped constant, so mixed-type arithmetic that compiles on amd64 fails.
   With 64 KiB pages, `hostarch.HugePageSize` is 512 MiB.
 - Platforms: systrap, KVM, ptrace.
-- Native kernels in syscall tests: features that differ by version or
-  config (UDP-Lite removed in 7.1, optional `ip6table_nat`), root in a user
-  namespace, file systems (ext4 with ACLs allocates blocks to an empty
-  file). Probe for the feature; don't assume it.
+- Native kernels in syscall tests: see `probes/syscall-tests.md`, "Native
+  kernels and host configs".
 
 ## Hot-path side effects
 
 - Does the change add work for workloads that don't use the new feature
   (an extra clone, allocation, map lookup, or lock on every packet or
   syscall)? Name the path and the measurement that would show it.
+
+## Untrusted values
+
+Values from outside the Sentry's trust: syscall arguments, user memory,
+packets, netlink and iptables blobs, FUSE replies, and device ioctl
+sizes. At the gofer and at `runsc`, values from the Sentry.
+- For each new index, slice, narrowing cast, `count * size`, allocation,
+  or `panic`: what happens with 0 bytes, one byte short, the maximum plus
+  one, a negative value, and the other address family or file type?
+  Compute bounds in 64 bits, and reject before allocating.
+- Can another path reach this code without the check it relies on (a
+  forwarded or ICMP-embedded packet, loopback, a second FD type)? Is the
+  value read twice, so that a concurrent writer changes it between the
+  check and the use?
+- Does an error that came from the peer or the host reach a consumer that
+  panics on unknown values? `kernel.ExtractErrno` panics on an error that
+  is not an errno, and a `fmt.Errorf` wrap is enough. Reject bad input from
+  the guest, a peer, or a FUSE server with an errno, or drop and count it.
+  `log.BugTracebackOnce` is for gVisor bugs, not bad input (its doc says so).
+
+## Calls made under a lock
+
+- List what the new code calls while it holds each lock. These can take
+  other locks or block: a final `DecRef` (it runs the release hook, sends
+  inotify events, and can take filesystem locks), `TaskImage` release,
+  rendering a cgroup or file path (also as a log argument, which is
+  evaluated even when the log level is off), `Watches.Notify`, waiter
+  callbacks, `Readiness`, timer `Set`, and copies to or from user memory
+  (a fault takes `MemoryManager.mappingMu`, which `mm`'s order ranks
+  before `TaskSet.mu`, then `activeMu`).
+- Is each of those ranked after the held lock in the documented order (the
+  `Lock order` comment at the top of the package)? If not, collect the
+  references and release them after unlocking.
+- `defer` runs last in, first out: does a cleanup registered after the
+  unlock's `defer` run with the lock still held?
+- A panic under a deferred unlock can turn into a silent hang when the
+  unwind path takes the same lock.
+
+## Publish when complete, unwind on failure
+
+- Find the point where the new object becomes visible to other
+  goroutines (a map insert, a list push, `assignTIDsLocked`, a registry, a
+  reply to an urpc caller). Every step that can fail, and every field that
+  others read, must come before it.
+- For each error return after the first side effect: what stays behind (a
+  created file or device, a held lock, a half-moved link; references and
+  registrations are in "Lifetimes and references")? What do concurrent
+  readers see, and can any of it be nil?
+- Is anything released twice on the error path (an FD closed by both the
+  helper and the caller, a root destroyed and then `DecRef`'d)?
+- Are goroutines that wait on the object released when setup fails?
+
+## Every entry point and sibling
+
+- Several paths usually reach the same operation. Find them all and check
+  that each one has the new check or fix: sibling syscalls (`clone`,
+  `unshare`, `setns`; `openat` and `openat2`), both TCP accept paths (with
+  and without SYN cookies), each socket type behind one implementation,
+  each filesystem implementation, each FD type that reaches a handler, and
+  the IPv6 counterpart. A sibling needs the fix only if it supports the
+  operation (a read-only filesystem never reaches a truncate fix).
+- Find every path that reaches the same data and skips the changed
+  function: read, `mmap`, cached entries, `fsync`, a reopen.
+- For a new enum value, flag, or capability: grep every `switch` and table
+  that consumes the set. Does one panic on, or silently drop, the new
+  value?
+- When a helper's contract changes (who owns the reference, which lock is
+  held), find every caller in the checkout, and say in the finding that
+  the contract changed: callers added on `master` since the fork point
+  still compile, and only the coordinator's merge check sees them.
+
+## Restore on a different host
+
+(Adds to "Save/restore".) The destination can have other NICs, devices,
+device numbers, sysctls, kernel version, and ports in use.
+- What does restore do when it can't rebuild one object? It must fail that
+  object (close the socket, mark the FD dead) with a warning, and not panic
+  the Sentry. A panic is right only for state that the code can't produce.
+- Does a saved field hold a secret, a host FD number, a host path, or a
+  value derived from the source host? Re-derive it on the destination, or
+  reject the restore with the old and new values in the error.
+- Are saved and current configurations compared by meaning (nil and empty
+  are equal, order doesn't matter, values that differ by node are
+  skipped), and for every container, not one?
+- Can the workload keep an object alive that makes every checkpoint fail?
+
+## Fields owned by another task or object
+
+- For each field read or written on an object that the caller doesn't own
+  (another task, a sibling thread, a parent dentry, a mount): which lock
+  does the field's comment or `+checklocks` annotation name, and is it
+  held? "Owned by the task goroutine" allows lock-free reads only on that
+  goroutine.
+- Are related fields read under one acquisition, so that they are
+  consistent with each other?
+- A prose `Preconditions:` comment is not checked. For a new guarded field
+  or a new locked helper, ask for `+checklocks` annotations, and for an
+  update of the package's lock-order comment when the diff adds a lock.
+  When checklocks can't follow a lock, suppress it on the one line that
+  needs it, with the reason; don't widen the method's annotation.
