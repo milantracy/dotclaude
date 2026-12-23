@@ -9,4 +9,6 @@ If no signal matches, no overlay applies. Use the guidance in the repository:
 configuration.
 
 To add a project, make `projects/<name>/review.md`, `ship.md`, or both. Then add
-a row to the table.
+a row to the table. Rules that only the coordinator needs (risk tiers, lens
+sets, report conventions) can go in `projects/<name>/process.md`; reviewers
+don't read that file.
