@@ -34,7 +34,9 @@ Read these kit files first:
   hashes (`git diff <base> <T_k>`), so later edits don't shift the ground under
   them.
 - **Overlay:** detect it from `overlays.md`. Collect absolute paths to
-  `projects/<name>/review.md`.
+  `projects/<name>/review.md`; these are what you pass as `Overlay:`. If the
+  overlay has a `process.md`, read it yourself (deviations, tiers, lens
+  sets, report rules); don't pass it to reviewers.
 - **Risk tier and lenses:** classify the change and pick the lens set (overlay,
   else `lenses.md`; for `--delta`, see "`--delta` mode" in `lenses.md`).
   Write down each lens you will **not** run and why; the report needs it.

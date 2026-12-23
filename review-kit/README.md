@@ -129,6 +129,12 @@ documents to read first, and lists checks that are specific to the project. It
 can also change anything that `lenses.md` or `coordinator.md` says an overlay
 can change.
 
+### `projects/<name>/process.md`
+
+This file is optional. It contains the overlay rules that only the coordinator
+needs: risk tiers, lens sets, and report conventions. The review skills read
+it; reviewers don't, so it costs them no context.
+
 ### `projects/<name>/ship.md`
 
 This file contains the ship rules for one project. The `shipme` skill reads it.
@@ -149,6 +155,14 @@ for a finding. `projects/gvisor/probes.md` lists the gVisor mechanisms that
 reviewers trace in any change; `projects/gvisor/probes/` has deeper probes
 for each subsystem, read only when the diff touches its paths. Each reviewer
 reads only the probes for its lens.
+`projects/gvisor/probes/SOURCES.md` lists the PRs and commits behind each
+subsystem probe; no reviewer reads it.
+`projects/gvisor/mech/` has a mechanism map for each subsystem (objects,
+locks, lifecycles, save/restore, trust boundaries); a reviewer reads one
+section when a probe needs it.
+`projects/gvisor/process.md` has the rules for the coordinator alone:
+deviations from the in-tree rules, risk tiers, lens sets, the merge with
+`master`, and report conventions.
 `projects/gvisor/examples.md` has example review comments; only the
 pr-review coordinator reads it, when it drafts comments.
 

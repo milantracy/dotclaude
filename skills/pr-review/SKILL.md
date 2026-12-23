@@ -17,7 +17,9 @@ files first:
   rules for arguing.
 
 The review method is in the `code-reviewer` agent. Overlays are in
-`review-kit/projects/<name>/review.md`.
+`review-kit/projects/<name>/review.md` (for reviewers and for you) and, when
+it exists, `process.md` in the same directory (for you only: deviations, tiers, lens sets,
+report rules; don't pass it as `Overlay:`).
 
 This skill runs forked, in the background: you see no conversation history,
 and you can't ask the user anything. The PR is in the arguments; if they

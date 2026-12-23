@@ -4,7 +4,7 @@ Used by the `shipme` skill. Re-read the PR guidelines in `AGENTS.md` and the
 "Code reviews" section of `CONTRIBUTING.md` on each run, in case they changed.
 
 The `AGENTS.md` PR checklist requires adversarial review. The review gate
-(self-review) satisfies it, with the deviations listed in `review.md`.
+(self-review) satisfies it, with the deviations listed in `process.md`.
 
 ## Checks (run in this order)
 
@@ -21,7 +21,7 @@ The `AGENTS.md` PR checklist requires adversarial review. The review gate
    - If a changed file is under `test/syscalls/linux/`, or the change alters
      syscall behavior in `pkg/sentry`, add the matching
      `//test/syscalls:<name>_test_native` target and the `runsc` variant
-     that runs the changed path (the list in `review.md`, "Tests"; for
+     that runs the changed path (the list in `review.md`, "Gate 4 targets"; for
      example `..._test_runsc_systrap_shared` for gofer or lisafs code).
    - If the set has more than about 30 targets (common for core packages like
      `pkg/sentry/kernel` or `pkg/state`), show the list and ask which to run.
