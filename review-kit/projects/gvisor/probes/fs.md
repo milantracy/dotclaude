@@ -11,6 +11,7 @@ gives your lens. Report only what you can trigger (`review.md`, "Finding standar
 | Dentry caches, revalidation, and the rename lock | correctness, catch-all, concurrency, performance, security |
 | Inode identity and state shared by aliases | correctness, catch-all |
 | Filesystem save/restore | correctness, catch-all |
+| Filesystem checkpoint format and version | correctness, catch-all, design |
 | Linux-visible results: errno order and metadata | correctness, catch-all |
 | Overlay markers and multi-step upper changes | correctness, catch-all |
 | Credentials and authority at the point of use | correctness, catch-all, security |
@@ -108,6 +109,18 @@ gofer), so layers restore before an overlay on them.
 - Ask: restore reopens files by path. If the path is now occupied, or holds another file type, does restore use a temporary name or fail cleanly? Are deleted open files recreated before special-file FDs reopen their handles? Can a restore-time error latched in a `sync.Once`, under an interruptible context, disable the mount for every later caller?
 - Anchors: `pkg/sentry/vfs/save_restore.go` `filesystemStackDepth`, `PrepareSave`, `CompleteRestore`; `pkg/sentry/fsimpl/overlay/overlay.go` `computeStackDepth`; `pkg/sentry/fsimpl/gofer/save_restore.go` `PrepareSave`, `prepareSaveDeletedRegularFile`; `pkg/sentry/fsimpl/erofs/erofs.go` `shouldUseReadForIO`; `pkg/sentry/fsimpl/gofer/save_restore.go` `restoreDeleted`.
 
+## Filesystem checkpoint format and version
+
+(Adds to probes.md, "Save/restore".) The filesystem checkpoint files and the
+pgalloc metadata have a compatibility target that the main state stream
+doesn't have: `runsc` at head restores a checkpoint saved up to 12 months ago
+(`AGENTS.md`, "Filesystem checkpoint versioning"). proto3 ignores unknown
+fields, so an older `runsc` reads a newer checkpoint without an error.
+- Ask: does the diff change `fscheckpoint.proto`, `pgalloc.proto`, or an on-disk encoding (for example the `multitar` regular-file encodings in tmpfs)? If restore must tell the old form from the new one, or an older `runsc` would misread the new form, is `Manifest.version` or `MemoryFileMetadataProto.version` incremented?
+- Ask: after an increment, does restore still accept each version from the past 12 months? Does the diff remove a branch that only an old version takes?
+- Ask: an old checkpoint doesn't have a new field. Is the field's zero value what restore needs for that checkpoint?
+- Anchors: `pkg/sentry/fscheckpoint/fscheckpoint.proto` `Manifest`; `pkg/sentry/kernel/fscheckpoint.go` (sets the version); `runsc/boot/fscheckpoint.go` (checks it); `pkg/sentry/pgalloc/pgalloc.proto` `MemoryFileMetadataProto`; `pkg/sentry/pgalloc/save_restore.go` `importMetadataProto`; `pkg/sentry/fsimpl/tmpfs/fscheckpoint.go`
+
 ## Linux-visible results: errno order and metadata
 
 Linux checks path errors in a fixed order: with a trailing slash, `ENOENT`
@@ -125,11 +138,13 @@ truncate; no size or offset change for an empty write.
 
 ## Overlay markers and multi-step upper changes
 
-The mount-time xattr probe must keep an existing opaque marker. Only
-must-copy xattrs stop a copy-up. Once an upper rename or unlink has
-committed, a later failed step can't be undone. The workload can change the
-upper layer directly (user-mounted overlays), so an unexpected upper state
-must not panic the Sentry.
+The mount-time xattr probe must keep an existing opaque marker. A failed
+xattr copy stops a copy-up, except `EOPNOTSUPP` from the lower `ListXattrAt`
+(returns nil) or from the upper `SetXattrAt` for a name that is not
+must-copy (`copyXattrsLocked`). Once an upper rename
+or unlink has committed, a later failed step can't be undone. The workload
+can change the upper layer directly (user-mounted overlays), so an
+unexpected upper state must not panic the Sentry.
 - Ask: can a step fail after the upper change committed? Prefer one atomic primitive (`RENAME_WHITEOUT`, `RENAME_EXCHANGE`).
 - Ask: does one inode's permission error turn on `noxattr` for the whole mount? Does a failed copy-up leave partial pages charged to the upper?
 - Ask: if another user of the upper layer removes or replaces a temporary whiteout or a renamed directory between two steps, does the code fall back or return an error instead of panicking? Does copy-up keep the SUID and SGID bits, and open the upper file `O_RDWR` so that existing mappings can move to it?
@@ -207,9 +222,12 @@ tracking, writeback accounting, or io limits. `disable_file_handle_sharing`
 
 A propagation change needs the root of a mount (`vd.dentry == vd.mount.root`)
 and `CAP_SYS_ADMIN` in that mount namespace's owner. A remount wakes only the
-target's namespace. Removing a mountpoint dentry must return `EBUSY`.
+target's namespace. Removing a dentry that is a mountpoint in the caller's
+mount namespace returns `EBUSY` (`PrepareDeleteDentry`). When it is a
+mountpoint only in other namespaces, the removal succeeds and those mounts
+are detached (`CommitDeleteDentry`); `InvalidateDentry` detaches them too.
 - Ask: reached through an `O_PATH` procfd or a bind alias, which mount does the operation change?
-- Ask: can unlink, revalidation, or invalidation detach a mount installed by someone else? Use `PrepareDeleteDentry`.
+- Ask: does an unlink or rmdir skip `PrepareDeleteDentry`, or a rename skip `PrepareRenameDentry`, so that it removes a mountpoint of the caller's own namespace without `EBUSY`? Detaching mounts of other namespaces is by design.
 - Ask: does a cross-parent directory rename check write permission on the moved directory (`..` changes), as tmpfs `RenameAt` does?
 - Ask: bind, `open_tree`, `move_mount`, propagation, and overlay layers all copy mounts. Does the new path make the same checks as the others (`umounted`, namespace membership, unbindable, locked children, `MountTooRevealing`), so that it can't reverse a detach or reveal what a locked mount hides? What does propagation attach in peer and slave mounts? A propagated mount-namespace file creates a reference cycle.
 - Anchors: `pkg/sentry/vfs/propagation.go` `SetMountPropagationAt`, `propagateMount`; `pkg/sentry/vfs/namespace.go` `CloneTreeToAnonNS`; `pkg/sentry/vfs/mount.go` `MountTooRevealing`; `pkg/sentry/vfs/mount.go` (`ns.notify`); `pkg/sentry/vfs/dentry.go` `PrepareDeleteDentry`; `pkg/sentry/fsimpl/tmpfs/filesystem.go` `RenameAt`.

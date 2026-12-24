@@ -54,6 +54,9 @@ are not listed.
   #16131, #18337
 - **Filesystem save/restore:** #16425, #17975, #18151, #18289, #17117,
   b2a16eb5b4
+- **Filesystem checkpoint format and version:** no source PR; from
+  `AGENTS.md`, "Filesystem checkpoint versioning", and the comments in
+  `fscheckpoint.proto` and `pgalloc.proto`
 - **Linux-visible results: errno order and metadata:** #15305, #14073, #17896,
   #17988, #13072
 - **Overlay markers and multi-step upper changes:** #14073, #12797, #16478,
@@ -211,8 +214,8 @@ are not listed.
   #18439, #14905, 8e113d4511
 - **Seccomp filters and host-FS levels:** #13038, #15597, #17936, #17344,
   #17883, #18444, #18309, #17615, 7be4160a70, 109892937d
-- **Authority and FDs handed to the sandbox:** #17098, #15655, #17936, #18313,
-  #18336, #18612, #17944, #18366, 0512915a05, d81768d4c8
+- **Authority and FDs handed to the sandbox:** #17098, #15654, #15655, #15597,
+  #17936, #18313, #18336, #18612, #17944, #18366, 0512915a05, d81768d4c8
 - **Host paths from callers:** #17329, #18119, #18176, #18177, #18780, #18094
 - **Startup control flow and deps:** #9312, #14824, #18150, #18221, #16421,
   #17702

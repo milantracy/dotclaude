@@ -12,12 +12,18 @@ the sections that its table gives your lens:
 
 | Diff touches | File |
 |---|---|
-| `pkg/sentry/vfs`, `pkg/sentry/fsimpl`, `pkg/sentry/fsutil`, `pkg/fsutil`, `pkg/sentry/kernel/pipe`, `pkg/sentry/syscalls/linux/sys_splice.go`, `pkg/sentry/syscalls/linux/sys_xattr.go`, `pkg/lisafs`, `runsc/gofer`, `runsc/cmd/sandboxsetup/gofer_mount.go` | `probes/fs.md` |
-| `pkg/sentry/kernel`, `pkg/sentry/mm`, `pkg/sentry/pgalloc`, `pkg/sentry/memmap`, `pkg/sentry/platform`, `pkg/sentry/arch`, `pkg/sentry/time`, `pkg/sentry/syscalls`, `pkg/sentry/control`, `pkg/sentry/usage`, `pkg/sentry/hostmm`, `pkg/sentry/loader`, `pkg/sentry/state`, `pkg/sentry/ktime`, `vdso`, `pkg/state`, `pkg/safemem`, `pkg/usermem`, `pkg/segment`, `pkg/ring0` | `probes/kernel-mm.md` |
-| `pkg/tcpip`, `pkg/sentry/socket`, `pkg/sentry/inet`, `pkg/sentry/syscalls/linux/sys_socket.go`, `pkg/sentry/devices/tundev`, `pkg/xdp`, `test/packetimpact`, `test/packetdrill` | `probes/net.md` |
-| `runsc` (except `runsc/gofer`), `sandboxexec`, `pkg/shim`, `pkg/seccomp`, `pkg/bpf`, `tools`, `images`, `.buildkite`, `.github`, `Makefile`, and `BUILD` or `*.bzl` files under `runsc` or `tools` or at the repository root | `probes/runsc.md` |
-| `pkg/sentry/devices/nvproxy`, `pkg/sentry/devices/tpuproxy`, `pkg/sentry/devices/rdmaproxy`, `pkg/abi/nvgpu`, `pkg/abi/tpu`, `pkg/rdma`, `test/gpu` | `probes/devices.md` |
-| `test/syscalls`, `test/util`, `test/runner`, `test/e2e`, `test/root`, `test/benchmarks`, `pkg/test` | `probes/syscall-tests.md` |
+| `pkg/sentry/vfs`, `pkg/sentry/fsimpl`, `pkg/sentry/fsutil`, `pkg/fsutil`, `pkg/sentry/fscheckpoint`, `pkg/sentry/kernel/fscheckpoint.go`, `runsc/boot/fscheckpoint.go`, `pkg/sentry/kernel/pipe`, `pkg/sentry/syscalls/linux/sys_splice.go`, `pkg/sentry/syscalls/linux/sys_xattr.go`, `pkg/lisafs`, `runsc/gofer`, `runsc/cmd/sandboxsetup/gofer_mount.go` | `probes/fs.md` |
+| `pkg/sentry/kernel`, `pkg/sentry/mm`, `pkg/sentry/pgalloc`, `pkg/sentry/memmap`, `pkg/sentry/platform`, `pkg/sentry/arch`, `pkg/sentry/time`, `pkg/sentry/syscalls`, `pkg/sentry/control`, `pkg/sentry/usage`, `pkg/sentry/hostmm`, `pkg/sentry/loader`, `pkg/sentry/state`, `pkg/sentry/ktime`, `vdso`, `pkg/state`, `pkg/safemem`, `pkg/usermem`, `pkg/hostarch`, `pkg/segment`, `pkg/ring0` | `probes/kernel-mm.md` |
+| `pkg/tcpip`, `pkg/sentry/socket`, `pkg/sentry/inet`, `pkg/sentry/syscalls/linux/sys_socket.go`, `pkg/sentry/devices/tundev`, `pkg/xdp`, `pkg/buffer`, `test/packetimpact`, `test/packetdrill`, `test/rtnetlink` | `probes/net.md` |
+| `runsc` (except `runsc/gofer`), `sandboxexec`, `pkg/shim`, `shim`, `pkg/urpc`, `pkg/seccomp`, `pkg/bpf`, `tools`, `images`, `.buildkite`, `.github`, `Makefile`, and `BUILD` or `*.bzl` files under `runsc` or `tools` or at the repository root | `probes/runsc.md` |
+| `pkg/sentry/devices/nvproxy`, `pkg/sentry/devices/tpuproxy`, `pkg/sentry/devices/rdmaproxy`, `pkg/abi/nvgpu`, `pkg/abi/tpu`, `pkg/abi/ib`, `pkg/abi/gasket`, `pkg/rdma`, `test/gpu` | `probes/devices.md` |
+| `test/syscalls`, `test/rtnetlink`, `test/util`, `test/runner`, `test/e2e`, `test/root`, `test/benchmarks`, `pkg/test` | `probes/syscall-tests.md` |
+
+Some packages serve every subsystem and have no file of their own:
+`pkg/sync`, `pkg/refs`, `pkg/waiter`, `pkg/context`, `pkg/errors`,
+`pkg/cleanup`, `pkg/atomicbitops`, and `pkg/abi/linux`. For a diff there,
+use the probes in this file and `mech/primitives.md`, find the callers that
+the change affects, and read the files for the callers' paths.
 
 Each file's table says who reads its sections. "Test validity" goes to the
 tests lens (and catch-all), except in `probes/syscall-tests.md`, where most
@@ -60,7 +66,9 @@ its objective names some.
 
 - On every return, failure, and retry path: does each `IncRef` have its
   `DecRef`, and each registration its removal? Is `pkg/cleanup` used where
-  there are several steps?
+  there are several steps? A leaked `pkg/refs` reference fails
+  `--ref-leak-mode` even when `Destroy()` is empty (only kernfs inodes
+  embedding `InodeNoopRefCount` are exempt).
 - `TryIncRef` and speculative counts: can a failed attempt take the count
   to zero without running the destructor? Only `DecRef` runs it.
 - Reachability: does a closure, goroutine, or field keep a large object
@@ -75,8 +83,9 @@ its objective names some.
 - Ordering in `afterLoad` and restore hooks: does the hook read the clock,
   arm a timer, or call into a subsystem that isn't ready yet? For example,
   `Kernel.LoadFrom` (`pkg/sentry/kernel/kernel.go`) calls `SetClocks` only
-  after `state.Load` returns, so a hook that reads `NowMonotonic` blocks
-  restore.
+  after `state.Load` returns. A hook that reads `NowMonotonic` before that
+  panics if `Timekeeper.afterLoad` hasn't run yet, and blocks restore if
+  it has (`Timekeeper.GetTime`).
 - In-flight work at save time: pending packets, queued I/O, async page
   loads (`pkg/sentry/pgalloc/save_restore.go`), partial reassembly. Is it
   saved, dropped, or does it stop the checkpoint?
@@ -114,8 +123,13 @@ its objective names some.
   `NestedLock`. Lockdep tracks only the generated mutex types
   (`declare_mutex`); it doesn't see a plain `sync.Mutex`. The checklocks
   analyzer (nogo) doesn't report a double `Lock` or an unbalanced `Unlock`
-  of a `pkg/sync` mutex; trace those by hand. The `checklocks` build tag
-  panics on a double lock at run time, but only on paths that a test runs.
+  of a `pkg/sync` mutex; trace those by hand. `nogo.yaml` also suppresses
+  three checklocks reports for the repository's code: "return with
+  unexpected locks held", "incompatible return states", and "may require
+  checklocks annotation". So nogo doesn't stop a function that returns with
+  a lock still held: trace the lock state at each return by hand. The
+  `checklocks` build tag panics on a double lock at run time, but only on
+  paths that a test runs.
 - Lock order across callers and callbacks; compare with existing orders
   (for example `Inotify.mu` → `Watches.mu` → `Inotify.evMu`).
 - `waiter.Queue`: can a registration miss a notify? Can a sender write to a

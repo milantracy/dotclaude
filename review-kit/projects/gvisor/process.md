@@ -11,7 +11,8 @@ below.
 
 `REVIEW.md` "Four-Gate Verification Filter", §3, and §4, and the title of each
 Review in §2 (the lens objectives). `AGENTS.md` "Performance sensitivity" (the
-hot paths, to choose the lenses), "Git / GitHub / PR Guidelines", and
+hot paths, to choose the lenses; it still names `runsc/fsgofer`, which is
+now `runsc/gofer`), "Git / GitHub / PR Guidelines", and
 "Adversarial review". For a lens proposal that you start, name its sections in
 the `Lens:` objective. When you draft pr-review comments: `examples.md` in
 this directory.
@@ -148,7 +149,9 @@ not Low: classify again and start the others as a second batch. Add
 **docs** when the change alters behavior that the documentation describes.
 
 Context override for pr-review: the design lens gets the PR description and
-commit messages, because Review 1 checks them.
+commit messages (because Review 1 checks them), and the performance lens gets
+the PR description when present (because authors often put `benchstat` tables
+in the PR body rather than the commit message).
 
 ## Merge with `master` and CI
 

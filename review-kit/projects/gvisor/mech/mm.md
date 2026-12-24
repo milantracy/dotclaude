@@ -2,8 +2,9 @@
 
 Reference: read one `##` section, not the file (`review.md`, "Mechanism
 probes"). Written against gVisor at `55fa800150`, rechecked at
-`3b64c3b400`. Confirm a fact in the code before a finding rests on it, and
-cite the code, not this file.
+`3b64c3b400`; some lines were corrected on 2026-12-23. The recheck missed
+errors, so other lines can still be wrong or stale. Confirm a fact in the
+code before a finding rests on it, and cite the code, not this file.
 
 Paths that start with `pkg/`, `runsc/`, `test/`, or `tools/` are from the
 repository root. A shorter path (`vfs/mount.go`) is somewhere under `pkg/`; find it with Glob (`**/vfs/mount.go`).
@@ -79,7 +80,7 @@ Order (`pkg/sentry/mm/mm.go` package doc):
   1. `invalidateUnsavableMappings`, which walks only `Root.tids` task images and `runExecveAfterSiblingExitStop.image`.
   2. `vfs.PrepareSave` (collects private MemoryFiles into `CtxMemoryFileMap`).
   3. `MarkSavable`.
-  4. `saveMemoryFiles` runs IN PARALLEL with `state.Save(k)` when `pagesMetadata != nil`. `MemoryFile.SaveTo` holds `f.mu` for its whole run and panics if evictions are pending. So a `beforeSave`/`StateSave` that allocates or ref-counts a MemoryFile either blocks or isn't reflected in the saved metadata. `UpdateUsage` runs outside save too (`runsc events --stats`) and returns early while `isSaving`.
+  4. `saveMemoryFiles` runs IN PARALLEL with `state.Save(k)` when `pagesMetadata != nil`. `MemoryFile.SaveTo` takes `f.mu`, but releases it while waste drains and after each chunk of its scan, and assumes that nothing changes the file in those windows. It panics if evictions are pending, if another `SaveTo` runs on the file, or if it finds waste or releasing pages. So a `beforeSave`/`StateSave` that allocates or ref-counts a MemoryFile can run inside such a window: it can invalidate the scan's iterator (`maseg`), be missing from the saved metadata, or cause that panic. `UpdateUsage` runs outside save too (`runsc events --stats`) and returns early while `isSaving`.
   5. Save skips host holes with `SEEK_DATA` only on allowlisted filesystems (`seekDataReportsDirtyPages`): FUSE answers without the pages that the Sentry dirtied through its mapping. Host holes are unallocated ranges; `ExcludeCommittedZeroPages` finds committed pages of zeroes. One does not replace the other.
 - `pma.saveFile` panics unless the file is a savable `*pgalloc.MemoryFile`. Any non-MemoryFile translation must be dropped by `InvalidateUnsavable`. An MM reachable only through a non-task path is never invalidated.
 - Restore (`kernel.go` `LoadFrom`): `state.Load(featureSet)` → `CheckHostCompatible` → `state.Load(k)` (all `afterLoad`s) → `loadMemoryFiles` (or `WaitMainMFStart` if async) → `SetClocks` → network → `vfs.CompleteRestore`. So in `afterLoad`, MemoryFile CONTENTS are not loaded and clocks are not set.
@@ -97,7 +98,7 @@ Order (`pkg/sentry/mm/mm.go` package doc):
 
 ## Trust boundaries
 
-- Guest syscall args → `mm.MMap`/`MRemap`/`MProtect`/`Decommit`/`madviseAddrRange`: alignment, overflow (`EOVERFLOW` on offset+length), `RoundUp` failure → `ENOMEM`, `UntaggedUserAddr`, and `isSealedLocked` before any mutation.
+- Guest syscall args → `mm.MMap`/`MRemap`/`MProtect`/`Decommit`/`madviseAddrRange`: alignment, overflow, a `RoundUp` failure, `UntaggedUserAddr`, and `isSealedLocked` before any mutation. The errno differs by call: in `MMap` a `RoundUp` failure is `ENOMEM` and an offset+length overflow is `EOVERFLOW`; `MProtect` returns `ENOMEM`; `MRemap`, `MUnmap`, and `madviseAddrRange` (so `Decommit`) return `EINVAL`.
 - Guest memory → `usermem.IO`. Internal-mapping faults surface as safecopy errors, not panics. Host-AS I/O (`haveASIO`) is buffered so that `ReadToBlocks` runs only once.
 - Guest signal frame → `Context64.SignalRestore` (`signal_amd64.go`): FP state from user memory, then `fpState.SanitizeUser` (bad MXCSR/XSTATE → EFAULT). `PTRACE_SETREGS` → `State.PtraceSetRegs` (segment selectors, `isValidSegmentBase` → EIO).
 - systrap shared memory: `sysmsg.ThreadContext` is "necessarily writeable by any thread within the subprocess". All access goes through `sharedContext` getters, with each value read once and validated (`shared_context.go`). On inconsistency, kill the subprocess.
@@ -141,7 +142,7 @@ Order (`pkg/sentry/mm/mm.go` package doc):
 2. Accounting: `usage.MemoryAccounting` `Move`/`Dec` on waste and decommit; `knownCommittedBytes`.
 3. Async load: `cancelWasteLoad` on waste; `awaitLoad` on every content access (`MapInternal`, `DataFD`, `BufferReadAt`?). Is temp-ref awareness needed (`SharedBytes` vs `FirstSharedRange`)?
 4. Persistence: add it to `exportMetadataProto`/`importMetadataProto` and `pgalloc.proto`, and decide on the `Version` bump. Old checkpoints from the past 12 months must still load.
-5. `SaveTo` holds `f.mu` throughout and runs in parallel with the kernel save.
+5. `SaveTo` runs in parallel with the kernel save and releases `f.mu` between chunks of its scan. Nothing may change the MemoryFile until it returns.
 
 **Platform change (systrap, KVM, ptrace)**
 1. Host syscalls: do they go through `withAliveRLock` (systrap)? `Unmap` panics on error unless `errDeadSubprocess`. Is it still in the seccomp filter (`filters*.go`, `SyscallFilters`)?

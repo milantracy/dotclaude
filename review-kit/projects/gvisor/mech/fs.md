@@ -2,8 +2,9 @@
 
 Reference: read one `##` section, not the file (`review.md`, "Mechanism
 probes"). Written against gVisor at `55fa800150`, rechecked at
-`3b64c3b400`. Confirm a fact in the code before a finding rests on it, and
-cite the code, not this file.
+`3b64c3b400`; some lines were corrected on 2026-12-23. The recheck missed
+errors, so other lines can still be wrong or stale. Confirm a fact in the
+code before a finding rests on it, and cite the code, not this file.
 
 Paths that start with `pkg/`, `runsc/`, `test/`, or `tools/` are from the
 repository root. A shorter path (`vfs/mount.go`) is somewhere under `pkg/`; find it with Glob (`**/vfs/mount.go`).
@@ -73,7 +74,7 @@ Locking `interestMu` in several epoll instances needs `epollCycleMu`.
 
 **kernfs**:
 - `Filesystem.mu > TaskSet.mu > Task.mu`, and `Filesystem.mu > Dentry.dirMu > mountMu > vfs.Dentry.mu`.
-- Kernfs dentries may be DecRef'd only with `fs.mu` held for writing. Under `fs.mu` R, use `deferDecRef`, `SafeDecRef`, `SafeDecRefFD`, or `DeferDecRefFD`. `Getlink` must use `DeferDecRefFD`.
+- The last `DecRef` of a kernfs dentry needs `fs.mu` for writing, and `Dentry.DecRef` takes that lock itself when the count reaches zero (not for an anonymous inode). So call `Dentry.DecRef` only when `fs.mu` is not held. Under `fs.mu` W, use `decRefLocked`. Under `fs.mu` R, use `deferDecRef`, `SafeDecRef`, `SafeDecRefFD`, or `DeferDecRefFD`. `Getlink` must use `DeferDecRefFD`. The comment on `Filesystem.mu` still shows a `DecRef` call under the write lock; follow the code.
 - `processDeferredDecRefs` requires that neither `fs.mu` nor `dirMu` is held.
 - `Inode.Lookup` and `Inode.Valid` run under `fs.mu` R plus `parent.dirMu` (`revalidateChildLocked`). For FUSE, that means a **blocking daemon round trip under kernfs locks**.
 - `Open` of non-regular files drops `fs.mu` first (`kernfs/filesystem.go` "Open may block").
@@ -186,8 +187,9 @@ tree (`pkg/sentry/fsimpl/cgroup2fs/cgroup.go` `IfBPF`, `WriteBPF`).
 - **gofer `CompleteRestore`** (`gofer/save_restore.go`), under `renameMu` W:
   1. Requires `procSelfFD` if directfs is on. Gets the server FD from `vfs.RestoreFilesystemFDMapFromContext` by `UniqueID`.
   2. Rebuilds `inoByKey`, `inodeByKey`, and `devMinorByHostDev`.
-  3. Runs `restoreRoot` → `restoreDescendantsRecursive` → `restoreDeleted` (recreates under random names, then unlinks).
-  4. Reopens FIFOs, readable ones first.
+  3. Runs `restoreRoot` → `restoreDescendantsRecursive` → `restoreDeleted`, which recreates each deleted open file or directory on the host at its original name (at `<name>.tmp-gvisor-restore-<hex>` only when that name exists again, `EEXIST`).
+  4. Reopens the special-file FDs; write-only FIFOs go last.
+  5. Unlinks the recreated files, then the recreated directories.
 
   Restore validates file types with `validateRestoredFileType` and returns `vfs.ErrCorruption` on a type or rdev change. Use `ErrCorruption`/`PrependErrMsg` so the error class survives wrapping.
 - **Re-derive on the destination**: host device numbers (`devMinorByHostDev`), the host FDs, erofs `shouldUseReadForIO(imageFD)`, the FUSE transport (a host-transport conn is aborted in fuse `PrepareSave`, and `lostHostConn` replaces it). The overlay `dirInoCache` key comes from `dirInoLayer`, which must match `lookupLocked`/`GetFilesystem`.

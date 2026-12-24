@@ -113,15 +113,20 @@ Each mount takes its config from one source (hint, rootfs annotation, or
 
 (Adds to probes.md, "Save/restore".)
 `StartSubcontainer` turns `restoringUnstarted` into a restore; the kernel starts
-at the last one. Restore swaps `l.k` and readiness flags, so it holds `l.mu`.
+at the last one. Restore replaces `l.k` before it takes `l.mu` (`mu` doesn't
+guard `Loader.k`). It takes `l.mu` before it installs the seccomp filters,
+and holds it across `Kernel.LoadFrom`.
 - Ask: in each new state or failure, what do `containerRuntimeState`,
   `waitContainer`, checkpoint, signal forwarding, and `Destroy` return? Does
   `Container.startImpl` then save `Created` for a failed start?
 - Ask: is a failure published (`WaitRestore` woken) before blocking teardown?
   Does only the first failure mark containers? Is the wait status packed
   (raw `1` is SIGHUP; use `linux.WaitStatusExit`)?
-- Post-resume work is asynchronous by design, with an RPC to wait for it. An
-  overlapping checkpoint is rejected, not queued.
+- Post-resume work is asynchronous by design, with an RPC to wait for it.
+  Overlapping saves are serialized, not rejected: `saveWithOpts` holds
+  `Loader.saveMu`, and each save waits for the previous resume to finish
+  (`waitResumeForSave`). A checkpoint before a restore starts (state
+  `created` or `restoringUnstarted`) is rejected (`waitRestoreIfInProgress`).
 - Ask: is a new `Sandbox.RestoreSubcontainer` argument also set in
   `Sandbox.StartSubcontainer`? In a pod restore, subcontainers arrive there.
 - Ask: can a waiter get the result of an operation that started after it?
@@ -169,9 +174,13 @@ The gofer owns the filesystem; the Sentry owns restore. A subcontainer's gofer
 starts at `runsc start`. One shim can serve several containers (task v3).
 - Ask: does the diff assume a subcontainer's gofer exists at create (hooks)?
   Does sandbox-wide behavior land in the shim or CLI instead of the Sentry?
-- Ask: is shim state (extension, OOM watch, log writer) kept per container and
-  released on delete? Is a root container routed by task ID, and an annotated
-  sandbox ID validated before socket derivation?
+- Ask: is per-container shim state (extension, log writer, cgroup entry) kept
+  per container and released on delete, distinct from pod-shared sandbox
+  resources? For shared resources (for example, `oom_v2.go` watching the
+  shared `c.SandboxPid()` cgroup), cumulative counters need a baseline on
+  `add` and long-lived watch goroutines must ignore late events after
+  container delete or ID reuse. Is a root container routed by task ID, and an
+  annotated sandbox ID validated before socket derivation?
 - Ask: is per-container shim state keyed by something that is never reused
   (not an eventfd number)? Can one container's failure (publish error, nil
   IO, empty ID) panic the shim, or block others with I/O under `epoller.mu`
@@ -223,6 +232,13 @@ A donated FD has least authority and one owner.
   read-only mount, not `O_RDONLY`. Does runsc write into the
   image-controlled rootfs where a symlink resolves on the host? Does a
   read-only bind mount get a second remount (bind ignores `MS_RDONLY`)?
+- Ask: when expanding FD-reopen authority (such as `procSelfFD`) or auditing
+  open FDs, did you check implicit FDs opened by the Go runtime or inherited
+  environment — not only FDs donated by `runsc`? For example, Go's cgroup-aware
+  `GOMAXPROCS` holds the cgroup's `cpu.max` FD open unless `sentryGODEBUG` sets
+  `containermaxprocs=0` (and Go reads only the first `GODEBUG` env var). When a
+  change adds a new open-FD or mount-flag invariant, should `validateOpenFDs`
+  or `TestBootPosture` enforce it so future callers cannot regress it?
 - Ask: is `cleanup.Release` called where ownership moves? Does a dup made after
   `SetCloExeOnAllFDs` use `F_DUPFD_CLOEXEC`? Who closes the file a writable
   `container.Load` returns? Are RPC FD payloads consumed in documented order?
@@ -237,7 +253,9 @@ A donated FD has least authority and one owner.
   `runsc/container/state_file.go` `Load`; `runsc/boot/fdparking.go`;
   `runsc/specutils/namespace.go` `StartInNS`; `pkg/unet/unet.go`;
   `pkg/prometheus/prometheus_verify.go` `NewVerifier`, `MetaMetricPrefix`;
-  `sandboxexec/sandbox/sandbox.go` `WithHostRootIDMapping`
+  `sandboxexec/sandbox/sandbox.go` `WithHostRootIDMapping`;
+  `runsc/sandbox/sandbox.go` `sentryGODEBUG`;
+  `runsc/cmd/sentry/sentrycmd/boot.go` `validateOpenFDs`
 
 ## Host paths from callers
 

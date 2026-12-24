@@ -2,8 +2,9 @@
 
 Reference: read one `##` section, not the file (`review.md`, "Mechanism
 probes"). Written against gVisor at `55fa800150`, rechecked at
-`3b64c3b400`. Confirm a fact in the code before a finding rests on it, and
-cite the code, not this file.
+`3b64c3b400`; some lines were corrected on 2026-12-23. The recheck missed
+errors, so other lines can still be wrong or stale. Confirm a fact in the
+code before a finding rests on it, and cite the code, not this file.
 
 Paths are under `pkg/sentry/devices/` unless they start at the repository
 root.
@@ -308,7 +309,8 @@ root.
    (reachable via XFER with any size).
 2. Add the `feHandler(..., caps)` entry in the right version node. Add a
    seccomp rule in `frontendIoctlFilters` with the same caps, or a superset.
-   `TestFilterCapabilities` compares them per NR. Add to
+   `TestFilterCapabilities` compares only the number of rules for each
+   capability set, not the rules per NR, so check the pair by hand. Add to
    `nonForwardedFrontendIoctls` if it is not forwarded.
 3. Swap pointers and FDs; restore them before every copy-out, including
    error paths.
