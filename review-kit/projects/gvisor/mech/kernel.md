@@ -2,8 +2,9 @@
 
 Reference: read one `##` section, not the file (`review.md`, "Mechanism
 probes"). Written against gVisor at `55fa800150`, rechecked at
-`3b64c3b400`. Confirm a fact in the code before a finding rests on it, and
-cite the code, not this file.
+`3b64c3b400`; some lines were corrected on 2026-12-23. The recheck missed
+errors, so other lines can still be wrong or stale. Confirm a fact in the
+code before a finding rests on it, and cite the code, not this file.
 
 Paths are relative to `pkg/sentry/kernel/` unless given in full.
 
@@ -152,7 +153,7 @@ Documented order (`kernel.go` header):
 **Signal, ptrace, or seccomp change**
 1. `sendSignalTimerLocked`: the ignored/forced split, timer `signalRejectedLocked`, and freeze wakeup.
 2. `deliverSignal`: the restart errno matrix and the `bypassSeccompRestartSyscall` clear.
-3. ptrace: freeze → act → unfreeze while TaskSet.mu is held. Does access go through `CanTraceAndGetMM`? Is exec serialized through `execveCredsMutex*`?
+3. ptrace: `Task.Ptrace` holds TaskSet.mu (read) only for the tracer check and `ptraceFreeze()`, and releases it before it waits for the tracee and acts. The frozen `ptraceStop` (`Killable()` is `!frozen`) keeps the tracee in the stop, not TaskSet.mu; `ptraceUnfreeze` takes only the signal mutex. Does every return after the freeze unfreeze? Does access go through `CanTraceAndGetMM`? Is exec serialized through `execveCredsMutex*`?
 4. seccomp: the `RET_ACTION_FULL` signed compare, cache invalidation on arch change, and the SIGSYS rollback register per arch (`checkSeccompSyscall`).
 
 **SysV IPC / cgroup change**

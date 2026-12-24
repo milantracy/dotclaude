@@ -2,8 +2,9 @@
 
 Reference: read one `##` section, not the file (`review.md`, "Mechanism
 probes"). Written against gVisor at `55fa800150`, rechecked at
-`3b64c3b400`. Confirm a fact in the code before a finding rests on it, and
-cite the code, not this file.
+`3b64c3b400`; some lines were corrected on 2026-12-23. The recheck missed
+errors, so other lines can still be wrong or stale. Confirm a fact in the
+code before a finding rests on it, and cite the code, not this file.
 
 Paths that start with `pkg/`, `runsc/`, `test/`, or `tools/` are from the
 repository root. A shorter path (`vfs/mount.go`) is somewhere under `pkg/`; find it with Glob (`**/vfs/mount.go`).
@@ -218,8 +219,13 @@ Must NOT happen:
     separate states.
   - `ReplaceConfig` adds NICs to `s.nics` and sets `loopbackNIC`. Any other
     index kept beside `s.nics` goes stale there.
-  - Netstack does not assign loopback addresses when a link goes up. runsc
-    assigns them at boot (`LoopbackLinks` in `runsc/boot/network.go`).
+  - Netstack assigns the default loopback addresses when a loopback link
+    goes up (`setUpLocked` → `addrconfInitAutoAddrs` → `addLoopbackAddrs` in
+    `pkg/sentry/socket/netstack/stack.go`); any other link gets an IPv6
+    link-local address. A new network namespace starts with its loopback
+    down and without addresses (`CreateStack` in `runsc/boot/loader.go`).
+    runsc configures only the loopback of the initial namespace at boot
+    (`LoopbackLinks` in `runsc/boot/network.go`).
 - TCP sender:
   - `walkSACK` marks a segment `acked` and takes a RACK sample when a SACK
     block covers its first byte, also when the block ends inside a GSO

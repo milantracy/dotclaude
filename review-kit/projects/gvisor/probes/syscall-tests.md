@@ -240,8 +240,12 @@ save variants, not only on an amd64 workstation.
 - Ask: is the case in the file for its syscall surface, not in a new file
   by theme? Does it reuse helpers (`FileDescriptor`, `TempPath`,
   `ForkAndExec`) instead of a new copy?
-- Ask: does it mount tmpfs itself? The test variants already run on overlay,
-  gofer, and tmpfs. `TEST_TMPDIR` is not `/tmp`.
+- Ask: does it mount tmpfs itself? The rule can ask for the variant
+  instead: `add_overlay = True` adds an overlay variant, and `use_tmpfs =
+  True` runs the test on tmpfs (and drops the `_shared` variant). Without
+  them, the runsc variants are gofer-backed. `TEST_TMPDIR` is `/tmp` only on
+  tmpfs (`use_tmpfs` rules and `_fuse` variants); otherwise it is a
+  directory of its own, so don't hard-code `/tmp`.
 - Ask: does a change to `test/runner/main.go` serve one test? Move that
   fixture into the test. Does it keep per-case directories private?
 - Ask: does a new runner flag apply only to the variants that need it (for

@@ -6,16 +6,25 @@ Used by the `benchmark` skill.
 
 Benchmark when the change touches a path in the "Performance sensitivity"
 section of `AGENTS.md`, or when it can affect performance in another way. Read
-the list from the checkout each time; don't copy it here. Changes that only touch
-tests don't need benchmarks.
+the list from the checkout each time; don't copy it here. That list still
+names `runsc/fsgofer`; the gofer is now in `runsc/gofer`, so a change there
+matches too. Changes that only touch tests don't need benchmarks.
 
 ## Method (source of truth)
 
 Read "Benchmarking methodology" in `.agents/skills/gvisor-performance/SKILL.md`
 in the checkout. Its rules apply. In short:
 - Present results as the **raw output of `benchstat`**.
-- Run until **n≥16 per side or p<0.01**, whichever comes first. Run more when
-  the stddev is over 5% on microbenchmarks.
+- Run until **n≥24 per side or p<0.01**, whichever comes first. Run more when
+  the stddev is over 5% on microbenchmarks. (`REVIEW.md` Review 3 says
+  n≥16; the skill is stricter, and this overlay follows the skill.)
+- Select at least one benchmark that already exists, also when it shows no
+  difference. A change that comes only with its own benchmarks can hide a
+  broader effect.
+- Select the broad benchmarks by category, not one by one. For networking
+  code, run all the networking benchmarks (`iperf`, `nginx`, `redis`, and so
+  on) at all relevant variants. If the output is too long, summarize it;
+  don't leave it out.
 - Include `~` (no significant change) rows for metrics that should not move.
 - Explain surprising results after the table.
 
@@ -36,9 +45,9 @@ in the checkout. Its rules apply. In short:
   - `grep -rl 'func Benchmark' <changed package dirs>` (Go microbenchmarks).
 - Upstream example: for startup, run `//test/benchmarks/base:startup_test` (and
   `//test/kubernetes/benchmarks:startup_test` if a cluster is available).
-- Prefer a microbenchmark for the changed function **and** one macro benchmark
-  for the user-visible path. A microbenchmark alone doesn't show an end-to-end
-  effect.
+- Prefer a microbenchmark for the changed function **and** the macro
+  benchmarks for the user-visible path (the category rule in "Method" says
+  how many). A microbenchmark alone doesn't show an end-to-end effect.
 
 ## Go microbenchmarks (no containers)
 

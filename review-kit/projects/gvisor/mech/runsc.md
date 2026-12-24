@@ -2,8 +2,9 @@
 
 Reference: read one `##` section, not the file (`review.md`, "Mechanism
 probes"). Written against gVisor at `55fa800150`, rechecked at
-`3b64c3b400`. Confirm a fact in the code before a finding rests on it, and
-cite the code, not this file.
+`3b64c3b400`; some lines were corrected on 2026-12-23. The recheck missed
+errors, so other lines can still be wrong or stale. Confirm a fact in the
+code before a finding rests on it, and cite the code, not this file.
 
 Paths that start with `pkg/`, `runsc/`, `test/`, or `tools/` are from the
 repository root. A shorter path (`vfs/mount.go`) is somewhere under `pkg/`; find it with Glob (`**/vfs/mount.go`).
@@ -17,7 +18,7 @@ repository root. A shorter path (`vfs/mount.go`) is somewhere under `pkg/`; find
 - `execProcess`: `tg`, `tty`, `pidns`, `pidnsPath`, `hostTTY`. `ep.pidns` holds a ref: it gets `IncRef` in `startSubcontainer`/`run` and `DecRef` in `execProcess.releasePIDNamespace`, called from `destroySubcontainer` and `Loader.Destroy`. Overwriting `ep.pidns` without releasing it leaks the ref.
 - `containerInfo`: carries FDs (`stdioFDs`, `goferFDs`, `devGoferFD`, `goferFilestoreFDs`, `rootfsUpperTarFD`). `startSubcontainer` promises: "Used FDs are either closed or released." The urpc server closes every received payload file after the handler returns (`pkg/urpc/urpc.go` `handleOne`, `defer closeAll(newFs)`). A handler must `fd.NewFromFile` (dup) or `ReleaseFD` anything it keeps.
 - `restorer` (runsc/boot/restore.go): created by `containerManager.Restore` and set to nil by `onRestoreDone`/`onRestoreFailed`. `restorer.mu` guards only `containers`. `cm.restorer` itself is unguarded: it is read in `RestoreSubcontainer` and set to nil in `onRestoreFailed` from a different RPC goroutine.
-- Gofer (runsc/gofer/fs/lisafs.go): one `lisafs.Server` serves all connections of a gofer. It owns the rename lock and the node tree, so per-mount behavior goes in the connection config, not in a second server. The gofer applies the Sentry-supplied UID and GID per thread, on a locked thread that is not the thread-group leader (`isThreadGroupLeader`). Only the effective UID changes, so only the effective capability set is cleared, and switching back restores it. Keep-caps and securebits are not needed.
+- Gofer (runsc/gofer/fs/lisafs.go): one `lisafs.Server` serves all connections of a gofer. It owns the rename lock and the node tree, so per-mount behavior goes in the connection config, not in a second server. The gofer applies the Sentry-supplied UID and GID per thread: `ConnectWithCreds` locks the OS thread, sets the effective GID and then the effective UID, and restores both afterwards (it panics if the restore fails). Only the effective IDs change, so only the effective capability set is cleared, and switching back restores it. Keep-caps and securebits are not needed. Supplementary groups (`ConnectWithGroups`) are set on a thread of their own, which is never reused and is not the thread-group leader (`connectOnItsOwnThread`, `isThreadGroupLeader`).
 - Shim: `runscService.containers` (+checklocks:mu) and shim `Container` (`processes` +checklocks:mu, `releaseLogOnce`) in pkg/shim/v1/runsc. One shim serves a whole pod when grouping is on (`manager.go` `resolveGrouping`).
 - Seccomp: `seccomp.Program{RuleSets, Options}` (pkg/seccomp/seccomp.go): "The first matching RuleSet is used." `SyscallRules.Add` ORs into an existing rule, and `Set` panics on overlap (seccomp_rules.go). `kernel.SyscallFilter` (pkg/sentry/kernel/seccomp.go) holds a compiled `bpf.Program` plus optional fixed per-sysno actions.
 
@@ -77,8 +78,8 @@ repository root. A shorter path (`vfs/mount.go`) is somewhere under `pkg/`; find
 - Restore checks, in `containerManager.Restore`: version equal; `noRootContainer` equal; `count >= 1`. Then in `restorer.restore`: `specutils.RestoreValidateSpec` (policy `--restore-spec-validation`; `Ignore` skips everything); network kind equal; `restoreHostFSAccess`, which takes max(saved `hostFSKey`, destination needs); nvidia driver version equal; `stateFile.Verify()`.
 - `compressio.NewReader` fixes its worker count from `GOMAXPROCS` when it is created. A reader built before `lifecycleCPUs.holdForRestore` decompresses the whole image with too few workers. `gomaxprocs.Add` does nothing before `gomaxprocs.SetBase`.
 - Lifecycle CPU limits (sandbox/cpulimits.go) apply only when runsc owns the CPU limit (`cgroup.OwnsCPULimit`): never for a pod parent or a pre-existing cgroup. Docker's `--cpus` lands in the container's own cgroup, which runsc owns. Creation is uncapped by default; checkpoint, restore and teardown default to the larger of 4x the limit and one CPU, because their cost scales with guest memory.
-- The statefile can be a pipe or FIFO. Every fixed-size read uses `io.ReadFull` (pkg/state/statefile); a plain `Read` gets a short read and reports `ErrBadMagic`.
-- The statefile reader is created with key `nil` (`state.NewStatefileReader(stateFile, nil)`). Images are integrity-hashed, not authenticated, so the image source is trusted at operator level.
+- The statefile can be a pipe or FIFO, so a fixed-size read must use `io.ReadFull`: a plain `Read` can return fewer bytes. In `metadata` (pkg/state/statefile), the metadata length, the metadata, and the HMAC use `io.ReadFull`, but the magic header is still a plain `Read`, and a short read there reports `ErrBadMagic`.
+- The statefile reader is created with key `nil` (`state.NewStatefileReader(stateFile, nil)`). Without a key there is no HMAC on the metadata or on the data, and `Verify` does nothing (pkg/state/statefile, pkg/compressio). So the image is not integrity-checked and not authenticated: the image source is trusted at operator level.
 - Rebuilt from the destination: platform (`createPlatform`, TSC offset), the kernel object, the watchdog, seccomp filters (installed under `l.mu` before `LoadFrom`), hostinet port range and `/proc/net/*` FDs (opened before seccomp), container IDs remapped by name (`task.RestoreContainerID`), UTS hostname, `processes[*].tg` via `IsContainerInit`, `SetContainerEnv`, nvproxy device files, and `refreshHandlers`. Exec'd processes get SIGKILL.
 - `validateSpecForContainer` (specutils/restore.go) may change: `Root.Path`, Hostname, Domainname, Env, OOMScoreAdj, CgroupsPath, Hooks, `Resources` (only logs a warning), `.source` mount annotations, `allowedRestoreFlagAnnotations` (debug and strace), and mount `.options` size (warns; the checkpointed size is kept). Everything else is compared with `reflect.DeepEqual` after zeroing. `validateMounts` matches mounts by destination, so reordered mounts pass; host artifacts keyed by mount index, or by a path runsc derives again, can be swapped silently. `validateSpecs` iterates over new specs only. A checkpointed container missing from the restore is caught by the count/`restoreContainerInfo`, not here.
 
@@ -143,7 +144,7 @@ repository root. A shorter path (`vfs/mount.go`) is somewhere under `pkg/`; find
 4. `AllowDevices` is additive across processes (devices xattr). Check concurrent sandboxes sharing a parent.
 
 **Shim change**
-1. Is the per-container state (`Container.processes`, log, OOM watch) released in `Delete`? Is a root container routed by ID when one shim serves a pod (`resolveGrouping`)?
+1. Is the per-container state (`Container.processes`, log, cgroup entry) released in `Delete`, without breaking deduplication for pod-shared sandbox watches (`oom_v2.go` watches `c.SandboxPid()` across subcontainers)? Is a root container routed by ID when one shim serves a pod (`resolveGrouping`)?
 2. `runscService.mu` (+checklocks) is not held across runsc CLI calls (`runsccmd`).
 
 **Sentry log that ends with no error**

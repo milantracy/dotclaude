@@ -132,8 +132,10 @@ mechanism package, not in `sys_*.go`.
   (`SCHED_FLAG_KEEP_POLICY`, an initial cgroup) rechecked under the lock that
   covers enrollment?
   Does a control RPC open a path before checking its type?
-- Ask: does the diff write shared state under a read lock (a calibration
-  reset in `CalibratedClock.GetTime`)? Take the write lock and recheck.
+- Ask: does the diff write shared state from a read path (under a read
+  lock, or in a seqcount reader)? Take the exclusive lock and check that
+  the state is still the one that was read, as the overflow reset in
+  `CalibratedClock.GetTime` does.
 - Anchors: `pkg/sentry/kernel/shm/shm.go` `Shm.MarkDestroyed`;
   `pkg/sentry/kernel/ipc/registry.go` `Registry.Remove`
 

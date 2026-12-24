@@ -2,8 +2,9 @@
 
 Reference: read one `##` section, not the file (`review.md`, "Mechanism
 probes"). Written against gVisor at `55fa800150`, rechecked at
-`3b64c3b400`. Confirm a fact in the code before a finding rests on it, and
-cite the code, not this file.
+`3b64c3b400`; some lines were corrected on 2026-12-23. The recheck missed
+errors, so other lines can still be wrong or stale. Confirm a fact in the
+code before a finding rests on it, and cite the code, not this file.
 
 `pkg/syserror` and `pkg/refsvfs2` no longer exist: errors are in
 `pkg/errors/linuxerr`, and leak checking is in `pkg/refs`. There is no
@@ -61,7 +62,7 @@ context
 - `Blocker.Block` returns `linuxerr.ErrInterrupted` on interrupt, `ETIMEDOUT` on timeout (`pkg/sentry/kernel/task_block.go`). The syscall must convert with `linuxerr.ConvertIntr(err, linuxerr.ERESTARTSYS)` or similar; `ERESTART_RESTARTBLOCK` requires `Task.SetSyscallRestartBlock` (`pkg/sentry/kernel/task.go`; the comment in `linuxerr/internal.go` still names the old `SetRestartSyscallFn`).
 
 errors
-- Legal syscall return types are exactly the cases of `kernel.ExtractErrno` (`pkg/sentry/kernel/task_syscall.go`): nil, `unix.Errno`, `*errors.Error` (linuxerr), `*memmap.BusError`, `memmap.BufferedIOFallbackErr`, `*os.PathError`/`LinkError`/`SyscallError` (unwrapped one level each), `*platform.ContextError`, and anything `linuxerr.TranslateError` knows (`ErrWouldBlock`, `ErrInterrupted`, `ErrExceedsFileSizeLimit`, safecopy errors via `AddErrorUnwrapper` in `pkg/safecopy/safecopy.go`). Anything else panics "Unknown syscall %d error". `fmt.Errorf("...%w")`, `errors.New`, `io.EOF`, `tcpip.Error`, `*syserr.Error` are not legal.
+- Legal syscall return types are exactly the cases of `kernel.ExtractErrno` (`pkg/sentry/kernel/task_syscall.go`): nil, `unix.Errno`, `*errors.Error` (linuxerr), `*memmap.BusError`, `memmap.BufferedIOFallbackErr`, `*os.PathError`/`LinkError`/`SyscallError` (unwrapped), `*platform.ContextError`, and anything else that `linuxerr.TranslateError` knows (safecopy errors via `AddErrorUnwrapper` in `pkg/safecopy/safecopy.go`). `ErrWouldBlock`, `ErrInterrupted`, and `ErrExceedsFileSizeLimit` are `*errors.Error`, so they take that earlier case with their own errno and never reach `TranslateError`: a syscall that returns `ErrExceedsFileSizeLimit` directly gets `E2BIG`. `EFBIG` with `SIGXFSZ` comes only from `HandleIOError` (`pkg/sentry/syscalls/linux/error.go`). Anything else panics "Unknown syscall %d error". `fmt.Errorf("...%w")`, `errors.New`, `io.EOF`, `tcpip.Error`, `*syserr.Error` are not legal.
 - `linuxerr.Equals(e, err)` compares identity or `unix.Errno` value. It does not unwrap. A wrapped error never matches.
 - To keep detail for a plain errno, log it rate limited. `log.BasicRateLimitedLogger` captures `log.Log()` when it is called: in a package-level `var` that is the default stderr emitter, and a later `log.SetTarget` does not change it. Gate `log.Warningf` on a shared `rate.Limiter` instead, or create the logger after setup.
 - `linuxerr.ErrorFromUnix` panics for an errno in a gap or past `EHWPOISON`. `syserr.FromHost` panics on an unknown host errno (guard with `syserr.IsValid`). `syserr.FromError` panics on types other than `unix.Errno`, `*errors.Error`, safecopy errors. `(*syserr.Error).ToError` panics for `noTranslation` errors. `syserr.New` "must only be called at init"; use `NewDynamic` at runtime.
@@ -164,7 +165,7 @@ Diff adds or changes a saved field
 
 Diff touches hot paths or annotated functions
 1. `// +checkescape[:opts]` (`tools/checkescape/checkescape.go`): plain form = `local,hard`; `all` is recursive and counts interface and dynamic calls as escapes. An exemption is `// escapes: reason.` on the line and it propagates to callers. `//go:nosplit` covers only the function's own prologue. A `//go:nosplit` caller (KVM `seccompMmapHandler` calls `atomicptr` `Load`) stays within its stack budget only if the callee inlines. Go has no force-inline; only an `inlining call to` line at the call site (`-gcflags=-m`) proves it, not `can inline`.
-2. Raw `atomic.AddInt32`-style calls are rejected by `tools/checkaligned` (use `atomicbitops`; opt-out `// +checkalignedignore` in the package comment) and by checklocks unless the field is `+checkatomic`.
+2. Raw `atomic.AddInt32`-style calls are rejected by `tools/checkaligned` (use `atomicbitops`; opt-out `// +checkalignedignore` in the package comment). Checklocks also reports them for a field that is not `+checkatomic` ("unexpected call to atomic function"), but `nogo.yaml` suppresses that report for the repository's code, so only `checkaligned` stops them.
 3. `import "unsafe"` only in `*_unsafe.go` or tests (`tools/checkimports`); new `unsafe.Pointer` arithmetic must pass stock `unsafeptr` or be added to the exclude list in `nogo.yaml` (a visible, reviewable change).
 4. `//go:linkname` must match the target's signature (`tools/checklinkname`); constants mirrored in assembly need `+checkconst`/`+checkoffset`/`+checksize` (`tools/checkconst`).
 5. Any new `exclude`/`suppress` entry in `nogo.yaml` weakens a merge gate: require a reason.
